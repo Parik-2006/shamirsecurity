@@ -141,15 +141,49 @@ class Query:
         raise NotImplementedError(self.op)
 
 
+class _RotateRpc:
+    """Mirrors public.sv_rotate_vault (db/migrations/001_additive.sql): all-or-nothing."""
+    def __init__(self, store, params):
+        self.store, self.p = store, params
+
+    def execute(self):
+        st, p = self.store, self.p
+        st.calls.append(("rpc", "sv_rotate_vault"))
+        if st.rotate_fail:
+            raise RuntimeError("simulated rotation failure")
+        accts = [a for a in st.tables.get("vault_accounts", []) if a["username"] == p["p_username"]]
+        if not accts or accts[0].get("key_check") != p["p_old_check"]:
+            raise RuntimeError("SV_KEY_CHANGED")
+        acct = accts[0]
+        rows = st.tables.get("shares", [])
+        entries = [r for r in rows if r["username"] == p["p_username"] and r.get("encrypted_password") is not None]
+        ids = [e["id"] for e in p["p_entries"]]
+        if sorted(ids) != sorted(r["id"] for r in entries) or len(set(ids)) != len(ids):
+            raise RuntimeError("SV_ENTRIES_CHANGED")
+        s2 = [r for r in rows if r["username"] == p["p_username"] and r.get("share_data") is not None]
+        if len(s2) != 1:
+            raise RuntimeError("SV_SHARE2_STATE")
+        by_id = {e["id"]: e["encrypted_password"] for e in p["p_entries"]}
+        for r in entries:
+            r["encrypted_password"] = by_id[r["id"]]
+        s2[0]["share_data"] = p["p_new_share2"]
+        acct["key_check"] = p["p_new_check"]
+        acct["session_epoch"] = int(acct.get("session_epoch") or 0) + 1
+        return Result(acct["session_epoch"])
+
+
 class FakeSupabase:
     def __init__(self):
         self.tables, self.calls, self.rl, self.fail_tables = {}, [], {}, set()
         self.rate_limit_down = False
+        self.rotate_fail = False
 
     def table(self, name):
         return Query(self, name)
 
     def rpc(self, name, params):
+        if name == "sv_rotate_vault":
+            return _RotateRpc(self, params)
         assert name == "sv_rate_limit_hit"
         store = self
 
@@ -318,15 +352,32 @@ def unlock(client, username, password, local_share, totp_secret, offset=0):
                                                      "totp_code": current_code(totp_secret, offset)})
 
 
-def enroll_totp(client, username, password, local_share):
+def stepup(client, google, path, body, sub, headers=None):
+    """POST to a step-up start endpoint, then finish the Google round-trip. Returns (id, callback)."""
+    google.next_sub = sub
+    r = client.post(path, json={**body, "nonce": NONCE}, headers=headers or {})
+    assert r.status_code == 200, r.get_json()
+    sid = r.get_json()["stepup_id"]
+    cb = client.get(f"/api/recovery/callback?state={urllib.parse.quote(sid)}&code=ok")
+    return sid, cb
+
+
+def enroll_totp(client, google, username, password, local_share, sub="google-sub-alice", share1=None):
+    """Full enrolment: share check -> Google step-up -> secret -> first code confirms.
+    For an unbound legacy vault pass share1: it is placed in that Google account's Drive."""
+    if share1:
+        google.put_file(sub, username, share1)
     r = client.post("/api/unlock/verify-share", json={"username": username, "password": password,
                                                      "local_share": local_share})
     assert r.status_code == 200, r.get_json()
     tok = r.get_json()["session_token"]
-    s = client.post("/api/totp/setup", json={"session_token": tok})
+    sid, cb = stepup(client, google, "/api/totp/setup", {"session_token": tok}, sub)
+    assert "stepup=totp" in cb.headers["Location"], cb.headers["Location"]
+    s = client.post("/api/totp/setup/complete", json={"stepup_id": sid, "nonce": NONCE})
     assert s.status_code == 200, s.get_json()
     secret = s.get_json()["secret"]
-    c = client.post("/api/unlock/complete", json={"session_token": tok, "totp_code": current_code(secret)})
+    c = client.post("/api/unlock/complete", json={"session_token": s.get_json()["session_token"],
+                                                 "totp_code": current_code(secret)})
     assert c.status_code == 200, c.get_json()
     return secret, c.get_json()
 

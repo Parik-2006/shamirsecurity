@@ -125,20 +125,20 @@ def test_S5_totp_setup_requires_share_verified_session(client, fake_db, legacy):
     assert TOTP not in (r.get_data(as_text=True))
 
 
-def test_S5_confirmed_secret_is_never_returned_or_replaced(client, fake_db, legacy, clock):
+def test_S5_confirmed_secret_is_never_returned_or_replaced(client, google, fake_db, legacy, clock):
     v = legacy["vaults"][1]
     seed_legacy_user(fake_db, v, "frank01")
-    secret, _ = enroll_totp(client, "frank01", v["password"], v["local_share"])
+    secret, _ = enroll_totp(client, google, "frank01", v["password"], v["local_share"], sub="g-frank01", share1=v["share1"])
     tok = client.post("/api/unlock/verify-share", json={"username": "frank01", "password": v["password"],
                                                        "local_share": v["local_share"]}).get_json()["session_token"]
-    r = client.post("/api/totp/setup", json={"session_token": tok})
+    r = client.post("/api/totp/setup", json={"session_token": tok, "nonce": NONCE})
     assert r.status_code == 409 and secret not in r.get_data(as_text=True)
 
 
-def test_S5_legacy_possibly_exposed_secret_can_be_reenrolled_by_owner(client, fake_db, legacy, clock):
+def test_S5_legacy_possibly_exposed_secret_can_be_reenrolled_by_owner(client, google, fake_db, legacy, clock):
     v = legacy["vaults"][1]
     seed_legacy_user(fake_db, v, "gina01", totp_secret=TOTP)       # confirmed IS NULL (legacy)
-    secret, _ = enroll_totp(client, "gina01", v["password"], v["local_share"])
+    secret, _ = enroll_totp(client, google, "gina01", v["password"], v["local_share"], sub="g-gina01", share1=v["share1"])
     assert secret != TOTP
     clock.advance(30)
     assert unlock(client, "gina01", v["password"], v["local_share"], TOTP).status_code == 401
@@ -363,7 +363,7 @@ def test_S17_no_random_or_hardcoded_fallbacks_in_source():
     assert "os.environ.get('FLASK_SECRET_KEY'" not in src and "onrender" not in src
 
 
-def test_S5_legacy_secret_stays_replaceable_after_legacy_unlock(client, fake_db, legacy, clock):
+def test_S5_legacy_secret_stays_replaceable_after_legacy_unlock(client, google, fake_db, legacy, clock):
     v = legacy["vaults"][1]
     seed_legacy_user(fake_db, v, "hugo01", totp_secret=TOTP)        # confirmed IS NULL
     r = client.post("/api/unlock/verify-share", json={"username": "hugo01", "password": v["password"],
@@ -372,7 +372,7 @@ def test_S5_legacy_secret_stays_replaceable_after_legacy_unlock(client, fake_db,
     assert unlock(client, "hugo01", v["password"], v["local_share"], TOTP).status_code == 200
     assert fake_db.rows("totp_secrets", username="hugo01")[0].get("confirmed") is None
     clock.advance(30)
-    secret, _ = enroll_totp(client, "hugo01", v["password"], v["local_share"])
+    secret, _ = enroll_totp(client, google, "hugo01", v["password"], v["local_share"], sub="g-hugo01", share1=v["share1"])
     assert secret != TOTP and fake_db.rows("totp_secrets", username="hugo01")[0]["confirmed"] is True
 
 
@@ -384,11 +384,15 @@ ROUTE_PROOF = {
     "register_init": "public, rate-limited; refuses existing usernames",
     "google_callback": "OAuth state (random reg_id) + Google code + verified id_token",
     "register_result": "reg_id + browser nonce, one-time",
-    "totp_setup": "share-verified token (password + local share)",
+    "totp_setup": "share-verified token (password + local share) -> starts Google step-up",
+    "totp_setup_complete": "step-up id + browser nonce, one-time, after Google binding check",
+    "rotate_init": "vault token + fresh single-use TOTP + new password -> starts Google step-up",
+    "rotate_result": "step-up id + browser nonce, one-time",
+    "session_revoke_all": "vault token",
     "unlock_verify_share": "password + local share, rate-limited",
     "unlock_complete": "share-verified token + single-use TOTP",
     "recovery_init": "public, rate-limited; reveals nothing",
-    "recovery_callback": "OAuth state + Google code + verified id_token + Google binding",
+    "recovery_callback": "OAuth state + Google code + verified id_token + Google binding (also step-ups)",
     "recovery_complete": "recovery_id + browser nonce + single-use TOTP, attempt-capped",
     "add_password": "vault token",
     "get_passwords": "vault token",

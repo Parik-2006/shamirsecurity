@@ -1,52 +1,101 @@
 -- =============================================================================
--- 000 — READ-ONLY exposure check (catalog only; reads NO user rows)
--- Run in the Supabase SQL editor of the ShamirSecurity project BEFORE anything else.
--- Every statement is a SELECT against system catalogs.
+-- 000 — READ-ONLY exposure check for the ShamirSecurity Supabase project
+--
+-- Three independent queries. Run them ONE AT A TIME in the SQL Editor: select the
+-- query text (from "select" to its ";"), then "Run". Each returns a single cell.
+-- They read system catalogs and COUNTS only — never a key, share, secret or row.
+-- Nothing is created, changed or deleted.
 -- =============================================================================
 
--- 1. RLS state of every app table
-SELECT n.nspname AS schema, c.relname AS table_name,
-       c.relrowsecurity AS rls_enabled, c.relforcerowsecurity AS rls_forced
-FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-WHERE n.nspname = 'public' AND c.relkind = 'r'
-ORDER BY 2;
 
--- 2. All policies on public + storage (look for roles {anon} / {public} with qual 'true')
-SELECT schemaname, tablename, policyname, roles, cmd, qual, with_check
-FROM pg_policies
-WHERE schemaname IN ('public', 'storage')
-ORDER BY 1, 2, 3;
+-- ---------------------------------------------------------------------------
+-- QUERY A — access-control catalog (one JSON cell; safe to copy back)
+-- ---------------------------------------------------------------------------
+select jsonb_pretty(jsonb_build_object(
+  'checked_at', now(),
+  'postgres_version', current_setting('server_version'),
 
--- 3. Table privileges granted to the API roles
-SELECT table_schema, table_name, grantee, string_agg(privilege_type, ',' ORDER BY privilege_type) AS privs
-FROM information_schema.role_table_grants
-WHERE grantee IN ('anon', 'authenticated') AND table_schema = 'public'
-GROUP BY 1, 2, 3 ORDER BY 2, 3;
+  -- RLS state and what the public API roles can do on each public table
+  'tables', (
+    select jsonb_agg(jsonb_build_object(
+      'table', c.relname,
+      'rls_enabled', c.relrowsecurity,
+      'anon_select', has_table_privilege('anon', c.oid, 'SELECT'),
+      'anon_insert', has_table_privilege('anon', c.oid, 'INSERT'),
+      'anon_update', has_table_privilege('anon', c.oid, 'UPDATE'),
+      'anon_delete', has_table_privilege('anon', c.oid, 'DELETE'),
+      'authenticated_select', has_table_privilege('authenticated', c.oid, 'SELECT'),
+      'policy_count', (select count(*) from pg_policies p where p.schemaname = 'public' and p.tablename = c.relname)
+    ) order by c.relname)
+    from pg_class c join pg_namespace n on n.oid = c.relnamespace
+    where n.nspname = 'public' and c.relkind in ('r', 'p')),
 
--- 4. Storage buckets and object counts (counts only — no object names/contents)
-SELECT b.id, b.public, count(o.id) AS objects
-FROM storage.buckets b LEFT JOIN storage.objects o ON o.bucket_id = b.id
-GROUP BY b.id, b.public ORDER BY b.id;
+  -- Every policy on public + storage (the USING/CHECK expressions, not data)
+  'policies', (
+    select jsonb_agg(jsonb_build_object(
+      'schema', schemaname, 'table', tablename, 'policy', policyname,
+      'roles', roles, 'cmd', cmd, 'using', qual, 'check', with_check
+    ) order by schemaname, tablename, policyname)
+    from pg_policies where schemaname in ('public', 'storage')),
 
--- 5. Column definitions needed by the new backend (nullability of legacy columns)
-SELECT table_name, column_name, data_type, is_nullable, column_default
-FROM information_schema.columns
-WHERE table_schema = 'public'
-  AND table_name IN ('shares', 'pending_registrations', 'totp_secrets', 'recovery_sessions')
-ORDER BY table_name, ordinal_position;
+  -- Storage buckets: public flag + object COUNT only (no names)
+  'buckets', (
+    select jsonb_agg(jsonb_build_object(
+      'bucket', b.id, 'public', b.public,
+      'objects', (select count(*) from storage.objects o where o.bucket_id = b.id)
+    ) order by b.id)
+    from storage.buckets b),
 
--- 6. Size of the sensitive legacy data (counts only)
-SELECT
-  (SELECT count(*) FROM public.pending_registrations WHERE coalesce(golden_key, '') <> '') AS pending_rows_with_golden_key,
-  (SELECT count(*) FROM public.pending_registrations WHERE coalesce(share1, '') <> '')     AS pending_rows_with_share1,
-  (SELECT count(*) FROM public.recovery_sessions   WHERE share1_temp IS NOT NULL)          AS recovery_rows_with_share1,
-  (SELECT count(*) FROM public.totp_secrets)                                               AS totp_rows,
-  (SELECT count(DISTINCT username) FROM public.shares WHERE share_data IS NOT NULL)        AS vault_users;
+  -- Column definitions (names/types/nullability) of the app tables
+  'columns', (
+    select jsonb_agg(jsonb_build_object(
+      'table', table_name, 'column', column_name, 'type', data_type,
+      'nullable', is_nullable, 'default', column_default
+    ) order by table_name, ordinal_position)
+    from information_schema.columns
+    where table_schema = 'public'
+      and table_name in ('shares', 'pending_registrations', 'totp_secrets', 'recovery_sessions',
+                         'vault_accounts', 'sv_rate_limits')),
 
--- INTERPRETATION
---   If (1) shows rls_enabled = false for any table, OR (2) shows a policy for
---   roles {anon} or {public} with qual = 'true' on shares / pending_registrations /
---   totp_secrets / recovery_sessions, OR (4) shows vault_shares public = true or an
---   anon SELECT policy on storage.objects, the database is LIVE-READABLE with the
---   anon key (which is in git history). Treat as an incident: follow
---   docs/CONTAINMENT.md immediately.
+  -- Functions in public that anon may execute
+  'anon_executable_functions', (
+    select jsonb_agg(p.proname order by p.proname)
+    from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+    where n.nspname = 'public' and has_function_privilege('anon', p.oid, 'EXECUTE'))
+)) as exposure_report;
+
+
+-- ---------------------------------------------------------------------------
+-- QUERY B — how much sensitive legacy data exists (COUNTS only; safe to copy back)
+-- Uses to_jsonb(row) so it still works if a legacy column does not exist.
+-- ---------------------------------------------------------------------------
+select jsonb_pretty(jsonb_build_object(
+  'vault_users',                   (select count(distinct username) from public.shares s where to_jsonb(s)->>'share_data' is not null),
+  'vault_entries',                 (select count(*) from public.shares s where to_jsonb(s)->>'encrypted_password' is not null),
+  'pending_rows_total',            (select count(*) from public.pending_registrations),
+  'pending_rows_with_golden_key',  (select count(*) from public.pending_registrations p where coalesce(to_jsonb(p)->>'golden_key', '') <> ''),
+  'pending_rows_with_share1',      (select count(*) from public.pending_registrations p where coalesce(to_jsonb(p)->>'share1', '') <> ''),
+  'recovery_rows_total',           (select count(*) from public.recovery_sessions),
+  'recovery_rows_with_share1',     (select count(*) from public.recovery_sessions r where to_jsonb(r)->>'share1_temp' is not null),
+  'totp_rows',                     (select count(*) from public.totp_secrets)
+)) as legacy_data_counts;
+
+
+-- ---------------------------------------------------------------------------
+-- QUERY C — run in Logs → Logs Explorer (NOT the SQL Editor). Counts REST API
+-- requests per table path in the retained log window. The old Render backend also
+-- uses the anon key, so its traffic appears here too: look for paths/methods the
+-- app never used (e.g. GET on pending_registrations or totp_secrets without a
+-- username filter, DELETE on shares) and for volume spikes.
+-- ---------------------------------------------------------------------------
+-- select
+--   log_attributes['request.method'] as method,
+--   log_attributes['request.path']   as path,
+--   toInt32OrZero(log_attributes['response.status_code']) as status,
+--   count() as requests
+-- from logs
+-- where source = 'edge_logs'
+--   and log_attributes['request.path'] like '/rest/v1/%'
+-- group by method, path, status
+-- order by requests desc
+-- limit 50;

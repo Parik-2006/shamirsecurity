@@ -96,7 +96,7 @@ def test_new_user_unlock_with_totp_enrolment_then_vault_roundtrip(client, google
     assert client.post("/api/add_password", json={"service_name": "mail", "service_username": "a",
                                                   "password_to_save": "s3cret"}, headers=h).status_code == 200
 
-    secret, done = enroll_totp(client, "alice01", "correct horse 1", local)
+    secret, done = enroll_totp(client, google, "alice01", "correct horse 1", local)
     assert done["key_status"] == "verified"
     clock.advance(30)
     r = unlock(client, "alice01", "correct horse 1", local, secret)
@@ -124,7 +124,8 @@ def test_legacy_empty_vault_unlock_reports_empty_and_does_not_pin(client, fake_d
     seed_legacy_user(fake_db, v, "legacy_empty", totp_secret="JBSWY3DPEHPK3PXP")
     r = unlock(client, "legacy_empty", v["password"], v["local_share"], "JBSWY3DPEHPK3PXP")
     assert r.status_code == 200 and r.get_json()["key_status"] == "empty"
-    assert fake_db.rows("vault_accounts", username="legacy_empty") == []
+    # A session-state row is created, but the key verifier is NOT pinned for an empty vault.
+    assert [a.get("key_check") for a in fake_db.rows("vault_accounts", username="legacy_empty")] == [None]
     g = client.post("/api/get_passwords", json={}, headers={"Authorization": f"Bearer {r.get_json()['vault_token']}"})
     assert g.get_json() == {"status": "success", "passwords": [], "undecryptable": 0, "empty": True}
 
@@ -158,13 +159,13 @@ def test_unlock_rejects_wrong_password_and_unknown_user_identically(client, fake
     assert a.get_json() == b.get_json()
 
 
-def test_totp_setup_flow_for_user_without_authenticator(client, fake_db, legacy, clock):
+def test_totp_setup_flow_for_user_without_authenticator(client, google, fake_db, legacy, clock):
     v = legacy["vaults"][1]
     seed_legacy_user(fake_db, v, "nototp")
     r = client.post("/api/unlock/verify-share", json={"username": "nototp", "password": v["password"],
                                                      "local_share": v["local_share"]})
     assert r.get_json()["totp_enrolled"] is False
-    secret, _ = enroll_totp(client, "nototp", v["password"], v["local_share"])
+    secret, _ = enroll_totp(client, google, "nototp", v["password"], v["local_share"], sub="g-nototp", share1=v["share1"])
     row = fake_db.rows("totp_secrets", username="nototp")[0]
     assert row["confirmed"] is True
     assert row["secret"].startswith(svapp.TOTP_ENC_PREFIX) and secret not in row["secret"]

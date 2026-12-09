@@ -6,6 +6,7 @@ import Documentation from './pages/documentation';
 import About from './pages/about';
 import Verification from './pages/verification';
 import TOTPSetup from './pages/TOTPSetup';
+import StepUpReturn from './flows/StepUpReturn';
 
 // New Modular Flows
 import CreateVaultFlow from './flows/CreateVaultFlow';
@@ -609,6 +610,18 @@ function App() {
       setVaultPage(false);
       setCredentialsReady(false);
       setPage('recovery-unlock');
+      return;
+    }
+    // Back from a Google step-up (authenticator enrolment or key rotation)
+    const stepup = params.get('stepup');
+    if (stepup === 'totp' && params.get('stepup_id')) {
+      setVaultPage(false);
+      setStepupId(params.get('stepup_id'));
+      setPage('setup-mfa');
+    } else if (stepup === 'rotate' || params.get('stepup_error')) {
+      setVaultPage(false);
+      setStepupParams(params);
+      setPage('stepup-return');
     }
   }, [location]);
 
@@ -618,6 +631,8 @@ function App() {
   const [page, setPage] = useState('login'); // login | register | setup-mfa | normal-unlock | recovery-unlock
   const [pendingSessionToken, setPendingSessionToken] = useState(null);
   const [mfaStartAtVerify, setMfaStartAtVerify] = useState(false);
+  const [stepupId, setStepupId] = useState(null);
+  const [stepupParams, setStepupParams] = useState(null);
   const [pendingUnlock, setPendingUnlock] = useState({ username: '', password: '' });
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -878,6 +893,17 @@ function App() {
         </motion.div>
       )}
 
+      {/* ── Return from a Google step-up (key rotation / errors) ── */}
+      {page === 'stepup-return' && stepupParams && (
+        <motion.div key="stepup-return" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+          <StepUpReturn
+            params={stepupParams}
+            onHome={() => { setStepupParams(null); navigate('/'); setPage('login'); }}
+            onOpenVault={() => { setStepupParams(null); setCredentialsReady(true); setVaultPage(true); }}
+          />
+        </motion.div>
+      )}
+
       {/* ── TOTP Setup page ── */}
       {page === 'setup-mfa' && (
         <motion.div
@@ -887,11 +913,13 @@ function App() {
         >
           <TOTPSetup
             onBack={() => {
+              setStepupId(null);
               setPendingSessionToken(null);
               setMfaStartAtVerify(false);
               setPage('login');
             }}
             sessionToken={pendingSessionToken}
+            stepupId={stepupId}
             initialStep={mfaStartAtVerify ? 'verify' : null}
             onComplete={(data) => {
               const token = data?.vault_token;

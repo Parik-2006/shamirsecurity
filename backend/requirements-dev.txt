@@ -1,2 +1,6 @@
 gunicorn==27.0.1
 pytest==9.2.0
+# local throwaway Postgres for tests/test_migrations_pg.py (skipped when absent)
+pgserver==0.1.4
+psycopg==3.3.10
+psycopg-binary==3.3.10

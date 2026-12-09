@@ -57,9 +57,9 @@ export default function NormalUnlockFlow({ username, password, onUnlock, onBack,
         setSessionToken(data.session_token);
         setStep(1);
         setInfo(!data.totp_enrolled
-          ? 'Share verified ✓ — No authenticator is enrolled yet: use "Need to setup QR code?" below.'
+          ? 'Share verified ✓ — No authenticator is enrolled yet: use "Need to setup QR code?" below (you will confirm with Google).'
           : data.totp_legacy
-            ? 'Share verified ✓ — Security update: please re-enrol your authenticator with "Need to setup QR code?" below (your old QR code may have been exposed).'
+            ? 'Share verified ✓ — Security update: please re-enrol your authenticator with "Need to setup QR code?" below (your old QR code may have been exposed; you will confirm with Google).'
             : 'Share verified ✓ — Enter your Google Authenticator code.');
       } else {
         setError(data.message || 'Share verification failed.');

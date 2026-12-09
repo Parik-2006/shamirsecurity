@@ -57,6 +57,8 @@ REGISTRATION_TTL = 15 * 60       # OAuth must finish within this window
 REGISTRATION_RESULT_TTL = 60 * 60
 RECOVERY_TTL = 15 * 60
 RECOVERY_MAX_ATTEMPTS = 5
+STEPUP_TTL = 15 * 60             # Google step-up (TOTP enrolment / key rotation)
+STEPUP_PURPOSES = ("totp_enroll", "rotate")
 PBKDF2_LEGACY_ITERATIONS = 100_000   # local_share.enc v1 (never change: existing files)
 PBKDF2_V2_ITERATIONS = 600_000       # local_share.enc v2 (OWASP 2023 for SHA-256)
 LOCAL_SHARE_V2_MAGIC = b"SV2"
@@ -370,10 +372,20 @@ def rate_limit(name, key, limit, window):
         raise ApiError("Too many attempts. Please wait and try again.", 429, "RATE_LIMITED")
 
 
-def limit_ip_and_user(name, username, ip_limit, user_limit, window):
-    rate_limit(f"{name}:ip", client_ip(), ip_limit, window)
+def limit_attempts(name, username, ip_limit, pair_limit, user_ceiling, window):
+    """Lockout-resistant limiting for unauthenticated endpoints.
+
+    * per IP                 — stops one client hammering many accounts;
+    * per (IP, username)     — the strict limit on guessing one account;
+    * per username (ceiling) — high, so a stranger on one IP cannot lock the real
+      owner out, but a distributed attack on one account is still bounded.
+    """
+    ip = client_ip()
+    rate_limit(f"{name}:ip", ip, ip_limit, window)
     if username:
-        rate_limit(f"{name}:user", username.lower(), user_limit, window)
+        u = username.lower()
+        rate_limit(f"{name}:ipuser", f"{ip}|{u}", pair_limit, window)
+        rate_limit(f"{name}:user", u, user_ceiling, window)
 
 
 def get_share2(username):
@@ -567,14 +579,56 @@ def bearer_token():
     return h[7:].strip() if h.lower().startswith("bearer ") else ""
 
 
+def ensure_account(username):
+    """vault_accounts row for a vault (legacy vaults get one with key_check NULL)."""
+    acct = get_account(username)
+    if acct is not None:
+        return acct
+    now = time.time()
+    try:
+        db().table("vault_accounts").insert({"username": username, "session_epoch": 0,
+                                             "created_at": now, "updated_at": now}).execute()
+    except Exception:
+        pass            # created concurrently
+    acct = get_account(username)
+    if acct is None:
+        raise ApiError("Service temporarily unavailable", 503, "ACCOUNT_STATE_UNAVAILABLE")
+    return acct
+
+
+def session_epoch(acct):
+    return int(acct.get("session_epoch") or 0)
+
+
+def bump_session_epoch(username):
+    """Invalidate every vault token issued so far for this vault (compare-and-set)."""
+    for _ in range(3):
+        acct = ensure_account(username)
+        e = session_epoch(acct)
+        q = db().table("vault_accounts").update({"session_epoch": e + 1, "updated_at": time.time()})             .eq("username", username)
+        q = q.is_("session_epoch", "null") if acct.get("session_epoch") is None else q.eq("session_epoch", e)
+        if q.execute().data:
+            return e + 1
+    raise ApiError("Service temporarily unavailable", 503, "ACCOUNT_STATE_UNAVAILABLE")
+
+
 def issue_vault_token(username, golden_int):
-    return seal_token("vault", VAULT_SESSION_TTL, u=username, k=str(golden_int))
+    e = session_epoch(ensure_account(username))
+    return seal_token("vault", VAULT_SESSION_TTL, u=username, k=str(golden_int), e=e)
 
 
 def require_vault(fn):
+    """Vault token + server-side revocation check (fails closed if the DB is unreachable)."""
     @functools.wraps(fn)
     def wrapper(*a, **kw):
         p = open_token(bearer_token(), "vault")
+        try:
+            acct = get_account(p["u"])
+        except Exception:
+            log.exception("session check unavailable")
+            raise ApiError("Service temporarily unavailable", 503, "SESSION_CHECK_UNAVAILABLE")
+        if acct is None or "e" not in p or session_epoch(acct) != int(p["e"]):
+            raise ApiError("Session was signed out. Please unlock again.", 401, "SESSION_REVOKED")
         return fn(p["u"], int(p["k"]), *a, **kw)
     return wrapper
 
@@ -791,7 +845,7 @@ def register_init():
     if not NEW_USERNAME_RE.fullmatch(username):
         raise ApiError("Username must be 3-64 characters: letters, digits, . _ @ -", 400, "INVALID_USERNAME")
     check_new_password(password)
-    limit_ip_and_user("register", username, 10, 5, 15 * 60)
+    limit_attempts("register", username, 10, 5, 50, 15 * 60)
 
     # Never overwrite or delete an existing vault.
     if username_taken(username):
@@ -925,20 +979,40 @@ def register_result():
 # =============================================================================
 # TOTP SETUP  (requires the share-verified session: password + local share)
 # =============================================================================
+# Every enrolment (first one, unconfirmed one, or replacement of a LEGACY secret that
+# was publicly readable) needs password + local share AND a Google step-up proving
+# control of the account that holds share1. A thief with only the password and the
+# file can therefore never bind their own authenticator to someone else's vault.
 @app.route("/api/totp/setup", methods=["POST"])
 def totp_setup():
     data = body()
     session = open_token(field(data, "session_token", max_len=MAX_SECRET_LEN), "share_verified")
+    nonce = field(data, "nonce", max_len=128)
+    check_nonce(nonce)
     username = session["u"]
     rate_limit("totp_setup:user", username.lower(), 5, 15 * 60)
 
     row = _totp_row(username)
     if row and row.get("confirmed") is True:
         raise ApiError("An authenticator is already enrolled for this vault.", 409, "TOTP_ALREADY_ENROLLED")
+    auth_url, stepup_id = start_stepup(username, "totp_enroll", nonce, {"s3": session["s3"]})
+    return jsonify({"status": "redirect", "auth_url": auth_url, "stepup_id": stepup_id})
 
-    # No row, an unconfirmed enrolment, or a legacy row (confirmed IS NULL — legacy
-    # secrets were readable by anyone and must be treated as compromised): issue a
-    # fresh secret. Only the holder of password + local share reaches this point.
+
+@app.route("/api/totp/setup/complete", methods=["POST"])
+def totp_setup_complete():
+    data = body()
+    stepup_id = field(data, "stepup_id", max_len=128)
+    nonce = field(data, "nonce", max_len=128)
+    check_nonce(nonce)
+    rate_limit("stepup_result:ip", client_ip(), 30, 15 * 60)
+    sess = claim_stepup(stepup_id, nonce, "totp_enroll")
+    username = sess["username"]
+    payload = decrypt_at_rest(sess["result_enc"])
+
+    row = _totp_row(username)
+    if row and row.get("confirmed") is True:
+        raise ApiError("An authenticator is already enrolled for this vault.", 409, "TOTP_ALREADY_ENROLLED")
     secret = pyotp.random_base32()
     stored = TOTP_ENC_PREFIX + _data_fernet().encrypt(secret.encode()).decode()
     values = {"secret": stored, "confirmed": False, "last_used_step": None, "created_at": time.time()}
@@ -946,8 +1020,117 @@ def totp_setup():
         db().table("totp_secrets").update(values).eq("username", username).execute()
     else:
         db().table("totp_secrets").insert({"username": username, **values}).execute()
+    bump_session_epoch(username)          # sessions opened under the old factor end here
     uri = pyotp.TOTP(secret).provisioning_uri(name=username, issuer_name="ShamirVault")
-    return jsonify({"status": "success", "provisioning_uri": uri, "secret": secret})
+    log.info("totp enrolment issued")
+    return jsonify({"status": "success", "provisioning_uri": uri, "secret": secret, "username": username,
+                    "session_token": seal_token("share_verified", SHARE_SESSION_TTL, u=username,
+                                                s3=payload["s3"])})
+
+
+# =============================================================================
+# GOOGLE STEP-UP  (shared by TOTP enrolment and key rotation; uses the recovery
+# redirect URI, so no new Google Console configuration is needed)
+# =============================================================================
+def _scrub_stale_stepups():
+    try:
+        (db().table("recovery_sessions").update({"payload_enc": None, "result_enc": None, "completed": True})
+         .not_.is_("purpose", "null").lt("created_at", time.time() - STEPUP_TTL).execute())
+    except Exception:
+        log.warning("step-up scrub failed", exc_info=True)
+
+
+def start_stepup(username, purpose, nonce, payload):
+    assert purpose in STEPUP_PURPOSES
+    stepup_id = secrets.token_urlsafe(32)
+    flow = get_google_flow(recovery=True)
+    auth_url, _ = flow.authorization_url(
+        access_type="online", prompt="consent select_account",
+        state=stepup_id, login_hint=safe_login_hint(username), include_granted_scopes="false")
+    db().table("recovery_sessions").insert({
+        "recovery_id": stepup_id, "username": username, "purpose": purpose, "created_at": time.time(),
+        "oauth_done": False, "totp_done": False, "completed": False,
+        "code_verifier": getattr(flow, "code_verifier", None),
+        "nonce_hash": sha256_hex(nonce), "attempts": 0,
+        "payload_enc": encrypt_at_rest(payload),
+    }).execute()
+    _scrub_stale_stepups()
+    return auth_url, stepup_id
+
+
+def claim_stepup(stepup_id, nonce, purpose):
+    """One-time collection of a finished step-up by the browser that started it."""
+    resp = db().table("recovery_sessions").select("*").eq("recovery_id", stepup_id).execute()
+    sess = resp.data[0] if resp.data else None
+    if (not sess or sess.get("purpose") != purpose or not sess.get("nonce_hash")
+            or not hmac.compare_digest(sess["nonce_hash"], sha256_hex(nonce))):
+        raise ApiError("Session not found.", 404, "SESSION_NOT_FOUND")
+    if sess.get("completed") or not sess.get("result_enc"):
+        raise ApiError("This step was already completed. Start again.", 410, "SESSION_USED")
+    if time.time() - float(sess.get("created_at") or 0) > STEPUP_TTL:
+        raise ApiError("Session expired. Start again.", 410, "SESSION_EXPIRED")
+    if not sess.get("oauth_done"):
+        raise ApiError("Google sign-in not completed.", 401, "OAUTH_INCOMPLETE")
+    claimed = (db().table("recovery_sessions").update({"completed": True})
+               .eq("recovery_id", stepup_id).eq("completed", False).execute())
+    if not claimed.data:
+        raise ApiError("This step was already completed. Start again.", 410, "SESSION_USED")
+    db().table("recovery_sessions").update({"result_enc": None, "payload_enc": None}) \
+        .eq("recovery_id", stepup_id).execute()
+    return sess
+
+
+def check_google_binding(username, google_sub, credentials, expected_golden):
+    """The signed-in Google account must be the one that owns this vault's share1.
+
+    Bound vaults compare the verified Google `sub`. Legacy vaults without a binding
+    must prove it: a share1 in that Drive has to reconstruct, with share2, the same
+    key the caller already proved (so a stranger's Drive cannot claim the vault).
+    """
+    acct = ensure_account(username)
+    if acct.get("google_sub"):
+        if not hmac.compare_digest(acct["google_sub"], google_sub):
+            raise ApiError("Wrong Google account for this vault.", 403, "GOOGLE_ACCOUNT_MISMATCH")
+        return
+    share2 = get_share2(username)
+    if not share2:
+        raise ApiError("Vault not found.", 404, "ACCOUNT_NOT_FOUND")
+    s2 = parse_share(share2)
+    for cand in drive_find_share1_candidates(drive_service(credentials), username):
+        s1 = parse_share(cand, expected_x=1)
+        if s1[0] != s2[0] and recover_secret([s1, s2]) == expected_golden:
+            db().table("vault_accounts").update({"google_sub": google_sub, "updated_at": time.time()}) \
+                .eq("username", username).is_("google_sub", "null").execute()
+            return
+    raise ApiError("This Google account does not hold this vault's share.", 403, "GOOGLE_ACCOUNT_MISMATCH")
+
+
+def _stepup_callback(sess, credentials, google_sub):
+    """Runs inside /api/recovery/callback for step-up sessions. Returns the redirect."""
+    username, purpose, sid = sess["username"], sess["purpose"], sess["recovery_id"]
+    payload = decrypt_at_rest(sess["payload_enc"])
+    share2 = get_share2(username)
+    if not share2:
+        raise ApiError("Vault not found.", 404, "ACCOUNT_NOT_FOUND")
+
+    try:
+        if purpose == "totp_enroll":
+            golden = recover_secret([parse_share(share2), parse_share(payload["s3"], 3)])
+            check_google_binding(username, google_sub, credentials, golden)
+            result = {"s3": payload["s3"]}
+        else:                               # rotate
+            old = int(payload["k_old"])
+            check_google_binding(username, google_sub, credentials, old)
+            result = rotate_vault_key(username, old, payload, credentials)
+    except Exception:
+        # Burn the session: never leave the pending key material behind.
+        db().table("recovery_sessions").update({"completed": True, "payload_enc": None})             .eq("recovery_id", sid).execute()
+        raise
+
+    db().table("recovery_sessions").update({
+        "oauth_done": True, "payload_enc": None, "result_enc": encrypt_at_rest(result),
+    }).eq("recovery_id", sid).execute()
+    return frontend_redirect("/", stepup="totp" if purpose == "totp_enroll" else "rotate", stepup_id=sid)
 
 
 # =============================================================================
@@ -962,7 +1145,7 @@ def unlock_verify_share():
     username = existing_username(data)
     password = field(data, "password", max_len=MAX_PASSWORD_LEN, strip=False)
     local_share = field(data, "local_share", max_len=MAX_SECRET_LEN)
-    limit_ip_and_user("unlock_share", username, 30, 10, 15 * 60)
+    limit_attempts("unlock_share", username, 30, 10, 300, 15 * 60)
 
     try:
         share3 = decrypt_local_share(local_share, password)
@@ -988,7 +1171,12 @@ def unlock_complete():
     session = open_token(field(data, "session_token", max_len=MAX_SECRET_LEN), "share_verified")
     totp_code = field(data, "totp_code", max_len=16)
     username = session["u"]
-    limit_ip_and_user("unlock_totp", username, 30, 5, 5 * 60)
+    # Only holders of password + local share get here, so per-user limits cannot be
+    # used by strangers to lock the owner out. Per-token cap: minting a new token
+    # costs a full share verification.
+    rate_limit("unlock_totp:jti", session["jti"], 5, 5 * 60)
+    rate_limit("unlock_totp:ip", client_ip(), 30, 5 * 60)
+    rate_limit("unlock_totp:user", username.lower(), 30, 15 * 60)
 
     ok, msg = verify_totp(username, totp_code)
     if not ok:
@@ -1023,7 +1211,7 @@ def recovery_init():
     username = existing_username(data)
     nonce = field(data, "nonce", max_len=128)
     check_nonce(nonce)
-    limit_ip_and_user("recovery_init", username, 10, 5, 15 * 60)
+    limit_attempts("recovery_init", username, 10, 5, 50, 15 * 60)
 
     # Deliberately no "user exists" check here (no username enumeration); an
     # unknown user fails later, after Google sign-in.
@@ -1043,8 +1231,10 @@ def recovery_init():
 
 @app.route("/api/recovery/callback")
 def recovery_callback():
+    err_param = {"name": "recovery_error"}
+
     def fail(code):
-        return frontend_redirect("/", recovery_error=code)
+        return frontend_redirect("/", **{err_param["name"]: code})
 
     if request.args.get("error"):
         return fail("GOOGLE_DENIED")
@@ -1056,9 +1246,12 @@ def recovery_callback():
         if not resp.data:
             return fail("SESSION_NOT_FOUND")
         sess = resp.data[0]
-        if sess.get("completed") or sess.get("oauth_done"):
+        is_stepup = sess.get("purpose") in STEPUP_PURPOSES
+        if is_stepup:
+            err_param["name"] = "stepup_error"
+        if sess.get("completed") or sess.get("oauth_done") or (is_stepup and not sess.get("payload_enc")):
             return fail("SESSION_ALREADY_USED")
-        if time.time() - float(sess.get("created_at") or 0) > RECOVERY_TTL:
+        if time.time() - float(sess.get("created_at") or 0) > (STEPUP_TTL if is_stepup else RECOVERY_TTL):
             return fail("SESSION_EXPIRED")
         username = sess["username"]
 
@@ -1069,6 +1262,8 @@ def recovery_callback():
             flow.fetch_token(code=code)
         credentials = flow.credentials
         google_sub, _email = verified_google_identity(credentials)
+        if is_stepup:
+            return _stepup_callback(sess, credentials, google_sub)
 
         acct = get_account(username)
         if acct and acct.get("google_sub") and not hmac.compare_digest(acct["google_sub"], google_sub):
@@ -1104,7 +1299,7 @@ def recovery_complete():
 
     resp = db().table("recovery_sessions").select("*").eq("recovery_id", recovery_id).execute()
     sess = resp.data[0] if resp.data else None
-    if (not sess or not sess.get("nonce_hash")
+    if (not sess or sess.get("purpose") not in (None, "recovery") or not sess.get("nonce_hash")
             or not hmac.compare_digest(sess["nonce_hash"], sha256_hex(nonce))):
         raise ApiError("Recovery session not found.", 404, "SESSION_NOT_FOUND")
     if sess.get("completed"):
@@ -1162,6 +1357,7 @@ def recovery_complete():
 
     db().table("recovery_sessions").update({"totp_done": True, "completed": True, "share1_enc": None}) \
         .eq("recovery_id", recovery_id).execute()
+    bump_session_epoch(username)        # recovery signs out every other session
     log.info("recovery completed key_status=%s", chosen_status)
     return jsonify({
         "status": "success",
@@ -1219,6 +1415,105 @@ def get_passwords(username, golden_int):
         raise ApiError(KEY_MISMATCH_MSG, 409, "KEY_MISMATCH")
     return jsonify({"status": "success", "passwords": result, "undecryptable": failed,
                     "empty": not rows})
+
+
+@app.route("/api/session/revoke-all", methods=["POST"])
+@require_vault
+def session_revoke_all(username, _golden_int):
+    """Sign out everywhere: every vault token issued so far stops working."""
+    bump_session_epoch(username)
+    return jsonify({"status": "success", "message": "All sessions were signed out."})
+
+
+# =============================================================================
+# MASTER-KEY ROTATION  (= revocation of compromised shares)
+#
+#   New golden key, new share1/2/3, every entry re-encrypted, new key verifier,
+#   all sessions revoked. Old shares (Drive file, old local file, old share2
+#   copies) reconstruct only the OLD key, which no longer decrypts anything stored.
+#   Authorization: vault token + fresh TOTP + Google step-up + new password.
+#   Write order: new share1 to Drive first, then ONE database transaction
+#   (sv_rotate_vault). A crash in between leaves the old key fully working and
+#   recovery still finds the old share1 (candidates are verified by key_check).
+# =============================================================================
+@app.route("/api/rotate/init", methods=["POST"])
+@require_vault
+def rotate_init(username, golden_int):
+    data = body()
+    totp_code = field(data, "totp_code", max_len=16)
+    new_password = field(data, "new_password", max_len=MAX_PASSWORD_LEN, strip=False)
+    nonce = field(data, "nonce", max_len=128)
+    check_nonce(nonce)
+    check_new_password(new_password)
+    rate_limit("rotate:user", username.lower(), 5, 60 * 60)
+
+    ok, msg = verify_totp(username, totp_code)
+    if not ok:
+        raise ApiError(msg, 401, "TOTP_INVALID")
+    status = assess_key(username, golden_int)
+    if status == "mismatch":
+        raise ApiError(KEY_MISMATCH_MSG, 409, "KEY_MISMATCH")
+    pin_key_check(username, golden_int)      # rotation needs a stored verifier to compare against
+
+    new_golden = random.SystemRandom().randint(1, PRIME - 1)
+    n1, n2, n3 = [f"{x}-{y}" for x, y in make_random_shares(new_golden, 2, 3)]
+    payload = {"k_old": str(golden_int), "k_new": str(new_golden), "s1": n1, "s2": n2,
+               "ls": encrypt_share(n3, new_password)}
+    auth_url, stepup_id = start_stepup(username, "rotate", nonce, payload)
+    return jsonify({"status": "redirect", "auth_url": auth_url, "stepup_id": stepup_id})
+
+
+class RotationConflict(ApiError):
+    pass
+
+
+def rotate_vault_key(username, old_golden, payload, credentials):
+    new_golden = int(payload["k_new"])
+    f_old = Fernet(golden_int_to_fernet(old_golden))
+    f_new = Fernet(golden_int_to_fernet(new_golden))
+    entries = []
+    for r in vault_rows(username):
+        try:
+            plain = f_old.decrypt(r["encrypted_password"].encode())
+        except Exception:
+            raise RotationConflict("An entry cannot be decrypted with the current key.", 409, "ROTATION_CONFLICT")
+        entries.append({"id": r["id"], "encrypted_password": f_new.encrypt(plain).decode()})
+
+    drive_upload_share1(drive_service(credentials), username, payload["s1"])   # 1. Drive first
+    try:                                                                         # 2. one DB transaction
+        res = db().rpc("sv_rotate_vault", {
+            "p_username": username,
+            "p_old_check": key_check_value(old_golden),
+            "p_new_check": key_check_value(new_golden),
+            "p_new_share2": payload["s2"],
+            "p_entries": entries,
+        }).execute()
+    except Exception:
+        log.exception("rotation transaction refused")
+        raise RotationConflict("The vault changed during rotation; nothing was changed. Try again.",
+                               409, "ROTATION_CONFLICT")
+    epoch = res.data[0] if isinstance(res.data, list) else res.data
+    log.info("vault key rotated entries=%d", len(entries))
+    return {"ls": payload["ls"], "k": str(new_golden), "e": int(epoch)}
+
+
+@app.route("/api/rotate/result", methods=["POST"])
+def rotate_result():
+    data = body()
+    stepup_id = field(data, "stepup_id", max_len=128)
+    nonce = field(data, "nonce", max_len=128)
+    check_nonce(nonce)
+    rate_limit("stepup_result:ip", client_ip(), 30, 15 * 60)
+    sess = claim_stepup(stepup_id, nonce, "rotate")
+    result = decrypt_at_rest(sess["result_enc"])
+    username = sess["username"]
+    return jsonify({
+        "status": "success", "username": username,
+        "new_local_share": result["ls"],
+        "vault_token": issue_vault_token(username, int(result["k"])),
+        "expires_in": VAULT_SESSION_TTL,
+        "message": "Vault key rotated. Download your new local share now: the old file no longer works.",
+    })
 
 
 # =============================================================================

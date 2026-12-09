@@ -3,6 +3,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { QRCodeSVG } from 'qrcode.react';
 
 import { apiPost } from '../config';
+import { newNonce, savePending, loadPending, clearPending } from '../session';
 
 // ─── Icons ────────────────────────────────────────────────────────────────────
 const QRIcon = () => (
@@ -169,7 +170,9 @@ export function TOTPInput({ value, onChange, onSubmit, loading }) {
 }
 
 // ─── Main TOTP Setup Component ──────────────────────────────────────────────
-export default function TOTPSetup({ onBack, onComplete, sessionToken, initialStep, loggedUserName }) {
+export default function TOTPSetup({ onBack, onComplete, sessionToken, initialStep, loggedUserName, stepupId }) {
+  // share-verified token: from the unlock flow, or re-issued after the Google step-up
+  const [token,          setToken]          = useState(sessionToken || '');
   const [step,           setStep]           = useState(initialStep || 'enter-username'); // enter-username | setup | verify | done
   const [username,       setUsername]       = useState('');
   const [totpSecret,     setTotpSecret]     = useState('');
@@ -184,8 +187,34 @@ export default function TOTPSetup({ onBack, onComplete, sessionToken, initialSte
     if (savedUser) setUsername(savedUser);
   }, []);
 
+  // Back from the Google step-up: collect the new secret (one-time, bound to this tab).
+  useEffect(() => {
+    if (!stepupId) return;
+    const pending = loadPending('stepup');
+    clearPending('stepup');
+    if (!pending || pending.stepup_id !== stepupId) {
+      setError('This setup link is not valid in this browser tab. Please start again.');
+      return;
+    }
+    setLoading(true);
+    apiPost('/api/totp/setup/complete', { stepup_id: stepupId, nonce: pending.nonce })
+      .then((data) => {
+        if (data.status === 'success') {
+          setToken(data.session_token);
+          if (data.username) setUsername(data.username);
+          setTotpSecret(data.secret);
+          setProvisioningUri(data.provisioning_uri);
+          setStep('setup');
+        } else {
+          setError(data.message || 'Authenticator setup failed. Please start again.');
+        }
+      })
+      .catch(() => setError('Network error. Please try again.'))
+      .finally(() => setLoading(false));
+  }, [stepupId]);
+
   const handleSetup = async () => {
-    if (!sessionToken) {
+    if (!token) {
       setError('For security, unlock with your password and local share first, then choose "Need to setup QR code?".');
       return;
     }
@@ -198,7 +227,14 @@ export default function TOTPSetup({ onBack, onComplete, sessionToken, initialSte
 
     setError(''); setLoading(true);
     try {
-      const data = await apiPost('/api/totp/setup', { session_token: sessionToken });
+      const nonce = newNonce();
+      const data = await apiPost('/api/totp/setup', { session_token: token, nonce });
+      if (data.status === 'redirect' && data.auth_url && data.stepup_id) {
+        // Enrolling an authenticator needs a Google confirmation (the account holding share 1).
+        savePending('stepup', { stepup_id: data.stepup_id, nonce, purpose: 'totp' });
+        window.location.href = data.auth_url;
+        return;
+      }
       if (data.status === 'success') {
         setTotpSecret(data.secret);
         setProvisioningUri(data.provisioning_uri);
@@ -214,8 +250,8 @@ export default function TOTPSetup({ onBack, onComplete, sessionToken, initialSte
     if (totpCode.length !== 6) { setError('Please enter the 6-digit code.'); return; }
     setError('');    setLoading(true);
     try {
-      if (!sessionToken) { setError('Session missing. Please unlock again.'); return; }
-      const data = await apiPost('/api/unlock/complete', { session_token: sessionToken, totp_code: totpCode });
+      if (!token) { setError('Session missing. Please unlock again.'); return; }
+      const data = await apiPost('/api/unlock/complete', { session_token: token, totp_code: totpCode });
       if (data.status === 'success') {
         if (onComplete) onComplete(data);
         else setStep('done');

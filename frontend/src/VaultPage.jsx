@@ -5,6 +5,7 @@ import { ServiceLogo, VaultPageCyberBg } from './VaultShared';
 
 import { apiPost } from './config';
 import { getVaultSession, clearVaultSession } from './session';
+import SecurityPanel from './flows/SecurityPanel';
 
 /* ── Icons ──────────────────────────────────────────────────────── */
 const LockIcon = () => (
@@ -205,6 +206,7 @@ export default function VaultPage({ username: propUser, vaultToken: propToken, o
     apiPost('/api/get_passwords', {}, { token: vaultToken })
       .then(data => {
         if (data.status === 'success') setVaultData(data.passwords);
+        else if (data.code === 'SESSION_REVOKED') setError('This session was signed out. Please unlock again.');
         else if (data.code === 'SESSION_EXPIRED' || data.code === 'SESSION_INVALID') setError('Your vault session expired. Please unlock again.');
         else setError('Failed to load vault: ' + (data.message || 'Unknown error'));
       })
@@ -569,6 +571,8 @@ export default function VaultPage({ username: propUser, vaultToken: propToken, o
               </table>
             )}
           </motion.div>
+
+          <SecurityPanel vaultToken={vaultToken} onSignedOut={onLogout} />
 
           {/* Footer encryption info */}
           {!loading && vaultData.length > 0 && (

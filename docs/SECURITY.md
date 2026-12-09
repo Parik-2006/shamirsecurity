@@ -21,12 +21,22 @@ Any two shares give `K`. Vault entries are `Fernet(sha256(str(K)))` tokens.
 
 | Token | Contents (encrypted + authenticated, Fernet/HKDF(JWT_SECRET)) | TTL | Use |
 |---|---|---|---|
-| share-verified | username, share3 | 5 min | `/api/unlock/complete`, `/api/totp/setup` |
-| vault | username, golden key | 30 min | `Authorization: Bearer` on vault APIs |
+| share-verified | username, share3, jti | 5 min | `/api/unlock/complete`, `/api/totp/setup` |
+| vault | username, golden key, **session epoch** | 30 min | `Authorization: Bearer` on vault APIs |
 
 The browser can't read either token. The golden key never appears in a response, a URL,
 localStorage or the console. The vault token is kept in `sessionStorage` (one tab) and
-dropped on logout or expiry. It can't be revoked server-side before it expires (stateless).
+dropped on logout or expiry.
+
+**Server-side revocation:** each vault has `vault_accounts.session_epoch`. A vault token
+is accepted only while its epoch equals the stored one, and the check fails closed (503)
+if the database is unreachable. The epoch is bumped, which invalidates every earlier token, by:
+- **Sign out everywhere** (`/api/session/revoke-all`)
+- recovery
+- issuing a new authenticator secret
+- key rotation
+
+Legacy vaults get a `vault_accounts` row (with `key_check` NULL) the first time a token is issued.
 
 ## Findings S1–S17: what changed
 
@@ -62,31 +72,72 @@ the suite until it's added to the table.
 | `GET /api/google/callback` | OAuth `state` (random reg_id) + Google code + verified `id_token` |
 | `POST /api/register/result` | reg_id + browser nonce, one-time, 1 h |
 | `POST /api/unlock/verify-share` | password + local share, rate-limited |
-| `POST /api/totp/setup` | share-verified token |
+| `POST /api/totp/setup` | share-verified token + browser nonce → starts the Google step-up |
+| `POST /api/totp/setup/complete` | step-up id + browser nonce, one-time, after the Google binding check |
+| `POST /api/rotate/init` | vault token + fresh single-use TOTP + new password → starts the Google step-up |
+| `POST /api/rotate/result` | step-up id + browser nonce, one-time |
+| `POST /api/session/revoke-all` | vault token |
 | `POST /api/unlock/complete` | share-verified token + single-use TOTP |
 | `POST /api/recovery/init` | public, rate-limited; reveals nothing |
-| `GET /api/recovery/callback` | OAuth `state` + Google code + verified `id_token` + Google binding |
+| `GET /api/recovery/callback` | OAuth `state` + Google code + verified `id_token` + Google binding (also serves the step-ups) |
 | `POST /api/recovery/complete` | recovery_id + browser nonce + single-use TOTP, max 5 attempts |
 | `POST /api/add_password`, `POST /api/get_passwords` | vault token (username comes from the token, never the body) |
 | retired routes (`/api/login`, …) | none: always 410 |
 
 ## Recovery vs revocation
 
-There are three different operations. Only the first is implemented.
+1. **Share re-issue (recovery, implemented).** Google sign-in + TOTP prove ownership. The
+   server rebuilds the line through share1 (Drive) and share2 (DB) and returns share3
+   encrypted under a new password. **Nothing is revoked**: an old `local_share.enc` with
+   its old password still works. Recovery does sign out every open session.
+2. **Key rotation = compromised-share revocation (implemented, user-initiated).** Vault →
+   Security → *Rotate vault key*. It requires the vault token, a fresh TOTP code, a new
+   password **and** a Google step-up with the account that owns the vault. Then:
+   - a new golden key `K'` is generated, with new share1/2/3;
+   - **new share1 is written to Drive first**;
+   - then one database transaction (`sv_rotate_vault`):
+     - checks the old key verifier;
+     - checks that the set of entries hasn't changed, otherwise it refuses and changes nothing;
+     - re-encrypts every entry;
+     - replaces share2 and the verifier;
+     - bumps the session epoch.
 
-1. **Share re-issue (implemented).** Google sign-in + TOTP prove ownership. The server
-   rebuilds the line through share1 (Drive) and share2 (DB) and returns share3 encrypted
-   under a new password. **Nothing is revoked.** Anyone holding an old copy of
-   `local_share.enc` and its old password can still use it, and so can anyone holding any
-   two shares.
-2. **Share rotation (not implemented, planned).** New random polynomial through the same
-   `K`. It invalidates old share files, but **does not protect `K`** if it was already
-   exposed. It needs the new share1 written to Drive *before* share2 changes, or the
-   account breaks (this was bug S4).
-3. **Key revocation (not implemented, planned).** New golden key `K'`, re-encrypt every
-   vault entry, new shares everywhere. This is the only remedy if `K` was read from the
-   database (see CONTAINMENT.md). It needs the user present (OAuth + TOTP + password), an
-   atomic re-encryption, and the Drive write ordered before the DB commit.
+   The user downloads a new `local_share.enc`. After this, every old share (old file,
+   old Drive file, any copy of old share2) reconstructs only `K`, which decrypts nothing
+   that is stored any more. If the process crashes between the Drive write and the
+   commit, the old key keeps working, and recovery skips the newer Drive file because it
+   fails the verifier. The old Drive file is left in place; the app never deletes user
+   Drive files.
+   **Limit:** rotation protects data from now on. Ciphertext or keys read during the
+   exposure stay decryptable with `K`, so affected users must also change the stored
+   passwords at the services themselves.
+3. *Share-only rotation* (a new polynomial through the same `K`) is deliberately not
+   offered: it gives no protection if `K` itself was exposed.
+
+## TOTP enrolment (step-up)
+
+Every enrolment needs password + local share **and** a Google step-up:
+- the first enrolment;
+- replacing an unconfirmed secret;
+- replacing a **legacy** secret, which was publicly readable and is presumed exposed.
+
+The Google account must be the vault's bound account (`google_sub`). A legacy vault with no
+binding must prove it instead: a share1 in that Drive must reconstruct, together with
+share2, the same key the password + file produced. The binding is then pinned. A thief
+with only the password and the file can therefore no longer attach their own
+authenticator. A confirmed secret is never replaced through the API.
+
+## Rate limiting without lockout
+
+Unauthenticated endpoints (unlock share check, register, recovery start) are limited
+three ways:
+- per IP;
+- per (IP, username), the strict guessing limit;
+- a high per-username ceiling, which bounds distributed attacks.
+
+So a stranger on one network can't lock the owner out. TOTP attempts are capped per
+share-session (`jti`, 5), per IP and per user (30 / 15 min). Only someone holding the
+password and the file can reach these limits.
 
 ## Key verification
 
@@ -99,21 +150,25 @@ There are three different operations. Only the first is implemented.
 
 ## Residual risks (accepted or pending)
 
-- Existing users' secrets must be presumed exposed until the containment and
-  revocation plan is carried out.
-- Vault tokens are bearer tokens for 30 minutes (XSS in the SPA could use one). There's
-  no server-side revocation list.
+- Existing users' secrets must be presumed exposed until containment and per-user
+  key rotation are done. Rotation needs each user's participation, because only they
+  hold the password, the file, the Google account and the TOTP.
+- Vault tokens are bearer tokens (XSS in the SPA could use one) until they expire,
+  the user signs out everywhere, or they recover / rotate.
+- A narrow race: an `add_password` already authorized before a rotation commits could
+  write one entry under the old key. The response then reports it as `undecryptable`.
+  Rotation itself refuses if entries change while it runs.
 - A legacy user with an **empty** vault and no Google binding can be "recovered" by anyone
   who controls the Google account holding their share1 file **and** their TOTP. That's the
   same as before, but it's no longer escalatable through S3/S5.
-- The rate limiter keys on the client IP header Vercel provides, so behind other proxies
-  it would trust a spoofable header.
+- The rate limiter keys on the client IP header Vercel provides (verify on the preview,
+  DEPLOYMENT §4.5). Behind other proxies it would trust a spoofable header; the
+  per-username ceiling still bounds that case.
 - TOTP can't be reset by the user once confirmed (lost phone means manual support).
   That's intended, but it's an operations task.
 - Google `id_token` verification fetches Google certs at runtime (network dependency).
-- **Until a legacy user re-enrols TOTP**, anyone holding that user's password and
-  local share file can replace the legacy (presumed-exposed) authenticator. The UI
-  prompts legacy users to re-enrol. Operators can see who hasn't:
-  `select username from totp_secrets where confirmed is null`.
-- Per-user rate limits let an attacker who knows a username temporarily lock that user
-  out of unlock/recovery (15-minute windows).
+- **Until a legacy user re-enrols TOTP**, their old secret, presumed exposed, still
+  works as the second factor. Re-enrolment now needs the Google step-up. Operators can
+  see who hasn't re-enrolled: `select username from totp_secrets where confirmed is null`.
+- A distributed attack from 300+ IPs can still hit the per-username ceiling for one
+  15-minute window.

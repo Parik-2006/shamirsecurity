@@ -3,11 +3,15 @@
 -- objects breaks registration/unlock/recovery on the patched backend and discards
 -- key verifiers and Google bindings (recoverable only by re-running the audit).
 BEGIN;
+DROP FUNCTION IF EXISTS public.sv_rotate_vault(TEXT, TEXT, TEXT, TEXT, JSONB);
 DROP FUNCTION IF EXISTS public.sv_rate_limit_hit(TEXT, INTEGER, INTEGER);
 DROP TABLE IF EXISTS public.sv_rate_limits;
 DROP TABLE IF EXISTS public.vault_accounts;
 ALTER TABLE public.totp_secrets        DROP COLUMN IF EXISTS confirmed;
 ALTER TABLE public.totp_secrets        DROP COLUMN IF EXISTS last_used_step;
+ALTER TABLE public.recovery_sessions   DROP COLUMN IF EXISTS result_enc;
+ALTER TABLE public.recovery_sessions   DROP COLUMN IF EXISTS payload_enc;
+ALTER TABLE public.recovery_sessions   DROP COLUMN IF EXISTS purpose;
 ALTER TABLE public.recovery_sessions   DROP COLUMN IF EXISTS attempts;
 ALTER TABLE public.recovery_sessions   DROP COLUMN IF EXISTS nonce_hash;
 ALTER TABLE public.recovery_sessions   DROP COLUMN IF EXISTS share1_enc;
