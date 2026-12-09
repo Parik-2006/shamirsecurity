@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { QRCodeSVG } from 'qrcode.react';
 
@@ -188,8 +188,10 @@ export default function TOTPSetup({ onBack, onComplete, sessionToken, initialSte
   }, []);
 
   // Back from the Google step-up: collect the new secret (one-time, bound to this tab).
+  const stepupStarted = useRef(false);
   useEffect(() => {
-    if (!stepupId) return;
+    if (!stepupId || stepupStarted.current) return;
+    stepupStarted.current = true;             // run once (StrictMode double-invokes effects)
     const pending = loadPending('stepup');
     clearPending('stepup');
     if (!pending || pending.stepup_id !== stepupId) {

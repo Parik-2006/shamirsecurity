@@ -229,3 +229,60 @@ def test_003_cleans_plaintext_and_keeps_vault_data(conn):
     assert conn.execute("SELECT reg_id, golden_key, share1 FROM public.pending_registrations").fetchall() == [("new", "", "")]
     assert conn.execute("SELECT share1_temp FROM public.recovery_sessions").fetchall() == [(None,)]
     assert conn.execute("SELECT count(*) FROM public.shares WHERE username='u1'").fetchone()[0] == 2
+
+
+# --------------------------------------------------------------------------- 000 exposure check
+def _query(label_end):
+    text = sql("000_readonly_exposure_check.sql")
+    blocks = re.findall(r"(select jsonb_pretty\((?:(?!select jsonb_pretty\().)*?" + re.escape(label_end) + ")",
+                        text, re.S)
+    assert len(blocks) == 1, label_end
+    return blocks[0]
+
+
+def query_a(c):
+    import json
+    return json.loads(c.execute(_query("as exposure_report;")).fetchone()[0])
+
+
+def exposure_findings(rep):
+    """The 'EXPOSED if any of these is true' checklist from docs/CONTAINMENT.md, in code."""
+    app = {"shares", "pending_registrations", "totp_secrets", "recovery_sessions"}
+    pol = rep["policies"] or []
+    return {
+        "rls_off_and_anon_select": [t["table"] for t in rep["tables"] or []
+                                    if not t["rls_enabled"] and t["anon_select"]],
+        "permissive_policy": sorted({p["table"] for p in pol if p["schema"] == "public" and p["table"] in app
+                                     and set(p["roles"]) & {"anon", "public", "authenticated"}
+                                     and "true" in (p["using"], p["check"])}),
+        "storage_open": [b["bucket"] for b in rep["buckets"] or [] if b["public"]]
+                        + [p["policy"] for p in pol if p["schema"] == "storage" and "anon" in p["roles"]],
+        "anon_sv_functions": [f for f in rep["anon_executable_functions"] or [] if f.startswith("sv_")],
+    }
+
+
+def test_000_flags_the_vulnerable_state_and_clears_after_containment(conn):
+    before = exposure_findings(query_a(conn))
+    assert before["rls_off_and_anon_select"] == ["pending_registrations"]
+    assert before["permissive_policy"] == ["recovery_sessions", "shares", "totp_secrets"]
+    assert "vault_shares" in before["storage_open"] and len(before["storage_open"]) == 4
+    run(conn, sql("001_additive.sql"))
+    mid = exposure_findings(query_a(conn))
+    assert mid["anon_sv_functions"] == [] and mid["permissive_policy"]          # 001 alone contains nothing
+    run(conn, sql("002_rls_lockdown.sql"))
+    run(conn, sql("002b_storage_lockdown.sql"))
+    after = query_a(conn)
+    assert all(v == [] for v in exposure_findings(after).values()), exposure_findings(after)
+    assert all(not t["anon_select"] and not t["authenticated_select"] for t in after["tables"])
+
+
+def test_000_counts_query_runs_on_any_legacy_column_set(conn):
+    import json
+    run(conn, """INSERT INTO public.pending_registrations (reg_id, username, golden_key, share1) VALUES ('r', 'u', '1', '1-1');
+                 INSERT INTO public.shares (username, share_data) VALUES ('u', '2-1');""")
+    counts = json.loads(conn.execute(_query("as legacy_data_counts;")).fetchone()[0])
+    assert counts["pending_rows_with_golden_key"] == 1 and counts["vault_users"] == 1
+    run(conn, "ALTER TABLE public.pending_registrations DROP COLUMN golden_key; "
+              "ALTER TABLE public.recovery_sessions DROP COLUMN share1_temp")
+    counts = json.loads(conn.execute(_query("as legacy_data_counts;")).fetchone()[0])
+    assert counts["pending_rows_with_golden_key"] == 0 and counts["recovery_rows_with_share1"] == 0

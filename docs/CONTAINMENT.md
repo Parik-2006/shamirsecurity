@@ -50,19 +50,34 @@ it. It returns counts only, so it is also safe to paste back.
   without the `--` prefixes) to see REST traffic per table and method in the retained
   log window. The free plan keeps only a short window.
 
+### 1d. Which key does Render use? (report the TYPE only, never the value)
+In Render, open each ShamirSecurity backend service → **Environment** and look at
+`SUPABASE_KEY`. Compare it **locally** with Supabase → *Project Settings → API Keys*.
+Report only which one it is:
+- `anon` (legacy JWT, or `sb_publishable_…`)
+- `service_role` legacy JWT
+- `sb_secret_…`
+- other / unset
+
 **Never paste back:** Table Editor rows, any value from *Project Settings → API Keys*,
 connection strings, or database dumps.
 
 ### How to read Query A: the database is **EXPOSED** if any of these is true
 - [ ] any app table has `"rls_enabled": false` while `"anon_select": true`
 - [ ] any policy on `shares`, `totp_secrets`, `recovery_sessions` or
-      `pending_registrations` has `"roles"` containing `anon` or `public`, with
+      `pending_registrations` has `"roles"` containing `anon`, `public` or `authenticated`, with
       `"using": "true"` (or `"check": "true"`)
 - [ ] `buckets` shows `vault_shares` with `"public": true`, or `policies` has any
       `storage.objects` policy for `anon`
 - [ ] `anon_executable_functions` lists any `sv_` function (only possible after 001)
 
-If none is true, the database is **already locked**. Go to **Path B**.
+### Decide with BOTH facts
+
+| Query A | Render key (1d) | Action |
+|---|---|---|
+| EXPOSED | any | **Path A** now |
+| locked | elevated (`service_role` JWT or `sb_secret_…`) | **Suspend Render urgently** (Path A step 1): its S3–S9 holes have privileged access. Rotating that key is then justified (separate approval, Step 4). Continue with Path B |
+| locked | anon | Path B (Render is already broken against the locked DB) |
 
 ---
 
@@ -82,8 +97,9 @@ Each numbered step needs the owner's explicit approval.
      suspended backend, and the anon key embedded in old bundles grants nothing after
      step 2. Leave it, and decide on deletion separately.
    * **If Render cannot be suspended within minutes, do step 2 anyway.** Containment
-     takes priority. A running old backend with the anon key simply stops working; it
-     doesn't gain access.
+     takes priority. A running old backend that uses the **anon** key (1d) just stops
+     working; it gains nothing. If 1d showed an **elevated** key, step 2 does not stop
+     Render, so suspension is mandatory and that key must be rotated (Step 4).
 2. **Apply `db/migrations/002_rls_lockdown.sql`** in the SQL Editor: paste the whole
    file, then Run.
 3. **Apply `db/migrations/002b_storage_lockdown.sql`** the same way.

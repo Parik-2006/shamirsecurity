@@ -63,3 +63,16 @@ def test_repair_restores_original_polynomial(population, monkeypatch):
     s2 = db.rows("shares", username="u_rot")[0]["share_data"]
     assert s2 == rot["share2"]                    # original share2 restored exactly
     assert db.rows("vault_accounts", username="u_rot")[0]["key_check"] == svapp.key_check_value(int(rot["golden_key"]))
+
+
+def test_backfill_updates_row_created_by_session_tracking(population, monkeypatch):
+    """Legacy users get a vault_accounts row (key_check NULL) on their first unlock;
+    the audit backfill must fill it in, not fail on a duplicate insert."""
+    db, legacy = population
+    svapp.ensure_account("u_ok")
+    assert db.rows("vault_accounts", username="u_ok")[0].get("key_check") is None
+    import datetime as _dt
+    monkeypatch.setenv("SV_AUDIT_APPROVED", _dt.date.today().isoformat())
+    assert audit.main(["--backfill-key-check"]) == 0
+    rows = db.rows("vault_accounts", username="u_ok")
+    assert len(rows) == 1 and rows[0]["key_check"] == svapp.key_check_value(int(legacy["vaults"][2]["golden_key"]))

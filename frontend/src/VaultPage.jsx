@@ -194,7 +194,12 @@ export default function VaultPage({ username: propUser, vaultToken: propToken, o
   const session = getVaultSession();
   const username = propUser || session?.username;
   const vaultToken = propToken || session?.token;
-  const onLogout = propLogout || (() => { clearVaultSession(); navigate('/'); });
+  const leave = propLogout || (() => { clearVaultSession(); navigate('/'); });
+  // Sign out = server-side revocation of this vault's sessions (single-user vault), then leave.
+  const onLogout = async () => {
+    try { if (vaultToken) await apiPost('/api/session/revoke-all', {}, { token: vaultToken }); } catch { /* offline: token still expires */ }
+    leave();
+  };
 
   const [vaultData, setVaultData] = useState([]);
   const [error,     setError]     = useState('');
@@ -572,7 +577,7 @@ export default function VaultPage({ username: propUser, vaultToken: propToken, o
             )}
           </motion.div>
 
-          <SecurityPanel vaultToken={vaultToken} onSignedOut={onLogout} />
+          <SecurityPanel vaultToken={vaultToken} onSignedOut={leave} />
 
           {/* Footer encryption info */}
           {!loading && vaultData.length > 0 && (

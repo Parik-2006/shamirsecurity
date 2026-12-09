@@ -379,13 +379,15 @@ def limit_attempts(name, username, ip_limit, pair_limit, user_ceiling, window):
     * per (IP, username)     — the strict limit on guessing one account;
     * per username (ceiling) — high, so a stranger on one IP cannot lock the real
       owner out, but a distributed attack on one account is still bounded.
+      user_ceiling=None for endpoints that guess no secret (no per-user lockout).
     """
     ip = client_ip()
     rate_limit(f"{name}:ip", ip, ip_limit, window)
     if username:
         u = username.lower()
         rate_limit(f"{name}:ipuser", f"{ip}|{u}", pair_limit, window)
-        rate_limit(f"{name}:user", u, user_ceiling, window)
+        if user_ceiling:
+            rate_limit(f"{name}:user", u, user_ceiling, window)
 
 
 def get_share2(username):
@@ -845,7 +847,7 @@ def register_init():
     if not NEW_USERNAME_RE.fullmatch(username):
         raise ApiError("Username must be 3-64 characters: letters, digits, . _ @ -", 400, "INVALID_USERNAME")
     check_new_password(password)
-    limit_attempts("register", username, 10, 5, 50, 15 * 60)
+    limit_attempts("register", username, 10, 5, None, 15 * 60)
 
     # Never overwrite or delete an existing vault.
     if username_taken(username):
@@ -1211,7 +1213,7 @@ def recovery_init():
     username = existing_username(data)
     nonce = field(data, "nonce", max_len=128)
     check_nonce(nonce)
-    limit_attempts("recovery_init", username, 10, 5, 50, 15 * 60)
+    limit_attempts("recovery_init", username, 10, 5, None, 15 * 60)
 
     # Deliberately no "user exists" check here (no username enumeration); an
     # unknown user fails later, after Google sign-in.

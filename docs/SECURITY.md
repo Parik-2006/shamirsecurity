@@ -46,7 +46,7 @@ Legacy vaults get a `vault_accounts` row (with `key_check` NULL) the first time 
 | S2 | Plaintext golden key stored in `pending_registrations`, returned by `/api/register/complete` | Golden key and shares are never stored in plaintext. Server-side material is Fernet-encrypted with `DATA_ENCRYPTION_KEY` and wiped after the one-time hand-off. Endpoint removed. Legacy rows: audit + `003` | `test_S2_*` |
 | S3 | Registering an existing username deleted that user's vault | No delete path at all. Existing names → 409. `vault_accounts` primary key is the uniqueness lock. Share2 is written only after OAuth succeeds | `test_S3_*`, `test_concurrent_registration…` |
 | S4 | Recovery rotated only share2, used a hidden random password, broke later unlocks | Recovery **re-derives the original share3** from share1+share2 and encrypts it with a **user-chosen** password. Nothing server-side is rotated, so it's repeatable and the old file keeps working. Wrong keys are reported (`KEY_MISMATCH`), not shown as an empty vault | `test_recovery.py` |
-| S5 | `/api/totp/setup` returned/created any user's TOTP secret | Requires the share-verified token (password + file). A confirmed secret is never returned or replaced. Secrets are encrypted at rest. Legacy (possibly exposed) secrets can be re-enrolled by the owner | `test_S5_*` |
+| S5 | `/api/totp/setup` returned/created any user's TOTP secret | Requires the share-verified token (password + file) **and** a Google step-up with the vault's bound account. A confirmed secret is never returned or replaced. Secrets are encrypted at rest. Legacy (possibly exposed) secrets can be re-enrolled by the owner through the same step-up | `test_S5_*`, `test_phase3_controls.py` |
 | S6 | Golden key in redirect URLs, localStorage, console | Redirects carry only a status code. Result collected by `POST /api/register/result` with a tab-held nonce. Legacy storage keys are purged on load | `test_S6_*` |
 | S7 | share3 readable in the JWT | Tokens are encrypted (Fernet), purpose-bound and time-limited | `test_S7_*` |
 | S8 | No binding between Google account and vault. Unescaped Drive query | Google `sub` stored at registration and required on recovery. `id_token` signature/audience verified. Query escaped | `test_S8_*` |
@@ -135,7 +135,8 @@ three ways:
 - per (IP, username), the strict guessing limit;
 - a high per-username ceiling, which bounds distributed attacks.
 
-So a stranger on one network can't lock the owner out. TOTP attempts are capped per
+So a stranger on one network can't lock the owner out. Registration and recovery start
+guess no secret, so they have no per-username ceiling at all. TOTP attempts are capped per
 share-session (`jti`, 5), per IP and per user (30 / 15 min). Only someone holding the
 password and the file can reach these limits.
 
@@ -153,8 +154,10 @@ password and the file can reach these limits.
 - Existing users' secrets must be presumed exposed until containment and per-user
   key rotation are done. Rotation needs each user's participation, because only they
   hold the password, the file, the Google account and the TOTP.
-- Vault tokens are bearer tokens (XSS in the SPA could use one) until they expire,
-  the user signs out everywhere, or they recover / rotate.
+- Vault tokens are bearer tokens (XSS in the SPA could use one) until they expire, the
+  user signs out (Sign out revokes every session of the vault server-side), or they
+  recover / rotate. If the sign-out request can't reach the server, the token stays
+  valid until it expires (30 min).
 - A narrow race: an `add_password` already authorized before a rotation commits could
   write one entry under the old key. The response then reports it as `undecryptable`.
   Rotation itself refuses if entries change while it runs.
@@ -170,5 +173,9 @@ password and the file can reach these limits.
 - **Until a legacy user re-enrols TOTP**, their old secret, presumed exposed, still
   works as the second factor. Re-enrolment now needs the Google step-up. Operators can
   see who hasn't re-enrolled: `select username from totp_secrets where confirmed is null`.
-- A distributed attack from 300+ IPs can still hit the per-username ceiling for one
-  15-minute window.
+- Locking a user out of the unlock share check still takes **30 distinct IPs** (10 tries
+  per IP+user, 300 ceiling) for one 15-minute window. That is a deliberate trade-off
+  against unbounded distributed guessing.
+- Each failed rotation leaves an unused new `…_share1.txt` in the user's Drive. Recovery
+  reads the 10 newest files, so very many failures could push the valid file out of that
+  window. The user can delete the extra files in Drive.
