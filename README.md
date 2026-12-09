@@ -63,11 +63,24 @@ To recover the secret, the engine utilizes the **Lagrange Basis Polynomial**.
 
 ## 🛠️ Tech Stack
 
-* **Runtime Environment:** Node.js
-* **Backend Framework:** Express.js
-* **Frontend:** React.js / EJS (Hybrid implementation for simulation)
-* **Styling:** CSS (Cyberpunk Dark Mode)
-* **Math Logic:** Custom JavaScript implementation of SSS & Lagrange Interpolation.
+* **Frontend:** React 18 + Vite (single-page app), served by Vercel's CDN
+* **Backend:** Python 3.12 + Flask, deployed as a Vercel Python Function (`api/index.py` → `backend/app.py`)
+* **Database:** Supabase Postgres, reached only by the backend with a server-side key (RLS on, no public access)
+* **Share storage:** share1 in the user's own Google Drive (`drive.file` scope), share2 in Supabase, share3 in a password-encrypted `local_share.enc` file the user keeps
+* **Second factor:** TOTP (Google Authenticator), single-use codes
+* **Math:** Shamir 2-of-3 over GF(2¹²⁷−1) with Lagrange interpolation, in Python
+
+See [`docs/SECURITY.md`](docs/SECURITY.md) for the security model, [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md)
+for deployment and rollback, and [`docs/CONTAINMENT.md`](docs/CONTAINMENT.md) for the database containment runbook.
+
+### Local development
+
+```bash
+py -3.12 -m venv backend/.venv
+backend/.venv/Scripts/pip install -r backend/requirements.txt -r backend/requirements-dev.txt
+cd backend && .venv/Scripts/python -m pytest        # isolated tests, no network
+cd frontend && npm ci && npm run dev                # proxies /api to a local backend on :8080
+```
 
 ---
 
@@ -92,9 +105,8 @@ Developed as part of the **Main Experiential Learning (EL)** curriculum at **R V
 
 ## 🚀 Live Demo & Deployment
 
-This project is optimized for cloud-native environments. Try the live simulation here:
-
-**Live Link:** [https://shamirsecurity-1-aclh.onrender.com](https://shamirsecurity-1-aclh.onrender.com)
+The app is moving from Render to Vercel (frontend + Python functions). The production URL
+will be published here after the cutover in [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md).
 
 ---
 

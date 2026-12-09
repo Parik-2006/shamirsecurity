@@ -1,3 +1,11 @@
+-- #############################################################################
+-- SUPERSEDED — DO NOT RUN.
+-- This legacy script grants the anon role full read/write access to every vault
+-- table and to the vault_shares bucket (security finding S1). Re-running it would
+-- re-open that exposure. Use db/migrations/ (000 -> 001 -> 002 -> 003) instead.
+-- Kept only as a record of what was previously applied to the database.
+-- #############################################################################
+
 -- =============================================================================
 -- Supabase Migration: Add TOTP and Recovery Session tables
 -- Run this in your Supabase SQL Editor

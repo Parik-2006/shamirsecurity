@@ -1,0 +1,9 @@
+backend/.venv
+backend/tests
+backend/scripts
+**/__pycache__
+**/node_modules
+backend/pending_registrations.json
+db
+docs
+*.log

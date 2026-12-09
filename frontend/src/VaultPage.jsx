@@ -3,7 +3,8 @@ import { useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { ServiceLogo, VaultPageCyberBg } from './VaultShared';
 
-const API_URL = "https://shamirsecurity-098.onrender.com";
+import { apiPost } from './config';
+import { getVaultSession, clearVaultSession } from './session';
 
 /* ── Icons ──────────────────────────────────────────────────────── */
 const LockIcon = () => (
@@ -187,10 +188,31 @@ function StatCard({ icon, value, label, color = 'var(--gold)', delay = 0, pulse 
 }
 
 /* ── Main VaultPage ─────────────────────────────────────────────── */
-export default function VaultPage({ username, goldenKey, onLogout }) {
+export default function VaultPage({ username: propUser, vaultToken: propToken, onLogout: propLogout }) {
   const navigate = useNavigate();
+  const session = getVaultSession();
+  const username = propUser || session?.username;
+  const vaultToken = propToken || session?.token;
+  const onLogout = propLogout || (() => { clearVaultSession(); navigate('/'); });
 
-  if (!username || !goldenKey) {
+  const [vaultData, setVaultData] = useState([]);
+  const [error,     setError]     = useState('');
+  const [loading,   setLoading]   = useState(true);
+
+  useEffect(() => {
+    if (!username || !vaultToken) return;
+    setLoading(true);
+    apiPost('/api/get_passwords', {}, { token: vaultToken })
+      .then(data => {
+        if (data.status === 'success') setVaultData(data.passwords);
+        else if (data.code === 'SESSION_EXPIRED' || data.code === 'SESSION_INVALID') setError('Your vault session expired. Please unlock again.');
+        else setError('Failed to load vault: ' + (data.message || 'Unknown error'));
+      })
+      .catch(() => setError('Network error loading vault.'))
+      .finally(() => setLoading(false));
+  }, [username, vaultToken]);
+
+  if (!username || !vaultToken) {
     return (
       <div className="sv-page" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
         <div className="sv-alert sv-alert-error" style={{ maxWidth: 400 }}>
@@ -200,26 +222,6 @@ export default function VaultPage({ username, goldenKey, onLogout }) {
     );
   }
 
-  // ── ALL ORIGINAL LOGIC PRESERVED EXACTLY ──
-  const [vaultData, setVaultData] = useState([]);
-  const [error,     setError]     = useState('');
-  const [loading,   setLoading]   = useState(true);
-
-  useEffect(() => {
-    setLoading(true);
-    fetch(`${API_URL}/api/get_passwords`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username, golden_key: goldenKey }),
-    })
-      .then(r => r.json())
-      .then(data => {
-        if (data.status === 'success') setVaultData(data.passwords);
-        else setError('Failed to load vault: ' + (data.message || 'Unknown error'));
-      })
-      .catch(() => setError('Network error loading vault.'))
-      .finally(() => setLoading(false));
-  }, [username, goldenKey]);
 
   return (
     <div style={{ position: 'relative', minHeight: '100vh', background: 'var(--bg-base)' }}>

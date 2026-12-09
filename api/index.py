@@ -1,0 +1,13 @@
+"""Vercel Python Function entrypoint.
+
+Every /api/* request (and /healthz) is rewritten here by vercel.json. Vercel's
+Python runtime serves the WSGI `app` object exported by this module. The Flask
+application itself lives in backend/app.py so the same code runs locally
+(`python backend/app.py`) and under gunicorn.
+"""
+import os
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "backend"))
+
+from app import app  # noqa: E402,F401  (re-exported for the Vercel runtime)

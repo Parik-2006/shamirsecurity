@@ -15,7 +15,8 @@ import RecoveryUnlockFlow from './flows/RecoveryUnlockFlow';
 import './App.css';
 import { motion, AnimatePresence } from 'framer-motion';
 
-const API_URL = "https://shamirsecurity-709.onrender.com";
+import { apiPost } from './config';
+import { setVaultSession, getVaultSession, clearVaultSession, newNonce, savePending } from './session';
 
 if (typeof window !== 'undefined') {
   window.addEventListener('error', function (e) {
@@ -552,12 +553,22 @@ function TopNav({ onNavigate }) {
 }
 
 /* ── Auth Success Page ─────────────────────────────────────────── */
+const OAUTH_ERRORS = {
+  GOOGLE_DENIED: 'Google sign-in was cancelled.',
+  MISSING_STATE: 'The sign-in response was incomplete. Please try again.',
+  REGISTRATION_NOT_FOUND: 'Registration not found. Please start again.',
+  REGISTRATION_ALREADY_USED: 'This registration link was already used.',
+  REGISTRATION_EXPIRED: 'Registration expired. Please start again.',
+  USERNAME_TAKEN: 'That username is not available.',
+  OAUTH_NO_IDENTITY: 'Google did not confirm your identity. Please try again.',
+  REGISTRATION_FAILED: 'Registration failed. Please try again.',
+};
 export function AuthSuccessPage() {
   const params = new URLSearchParams(window.location.search);
   const error = params.get('error');
   const regComplete = params.get('reg_complete');
   const message = error
-    ? decodeURIComponent(error.replace(/\+/g, ' '))
+    ? (OAUTH_ERRORS[error] || 'Registration failed. Please try again.')
     : regComplete ? 'Registration complete! You may now download your share.' : '';
   return (
     <div className="sv-page">
@@ -602,9 +613,6 @@ function App() {
   }, [location]);
 
   // ── ALL ORIGINAL LOGIC PRESERVED EXACTLY ──
-  let vaultUser = localStorage.getItem('vaultUser');
-  let goldenKey = localStorage.getItem('goldenKey');
-  let justRegistered = localStorage.getItem('justRegistered') === 'true';
   const [credentialsReady, setCredentialsReady] = useState(false);
   const navigate = useNavigate();
   const [page, setPage] = useState('login'); // login | register | setup-mfa | normal-unlock | recovery-unlock
@@ -629,8 +637,7 @@ function App() {
 
   useEffect(() => {
     if (location.pathname === '/vault' || location.pathname === '/download-share') {
-      const u = localStorage.getItem('vaultUser'); const k = localStorage.getItem('goldenKey');
-      if (u && k) { setCredentialsReady(true); setVaultPage(true); } else { setCredentialsReady(false); }
+      if (getVaultSession()) { setCredentialsReady(true); setVaultPage(true); } else { setCredentialsReady(false); }
     }
   }, [location]);
 
@@ -651,60 +658,37 @@ function App() {
     try { window.sessionStorage.setItem('registration_attempted', '1'); } catch { }
     try {
       if (!username || !password) { setError('Please enter username and password.'); setLoading(false); return; }
-      if (!API_URL) { setError('API URL is not configured.'); setLoading(false); return; }
+      // Cold starts + Google/Supabase calls can take a while: allow 60 s.
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 3000);
-      let res;
+      const timeoutId = setTimeout(() => controller.abort(), 60000);
+      const nonce = newNonce();
+      let data;
       try {
-        res = await fetch(`${API_URL}/api/register/init`, {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ username, password }), signal: controller.signal,
-        });
+        data = await apiPost('/api/register/init', { username, password, nonce }, { signal: controller.signal });
       } catch (err) {
         if (err.name === 'AbortError') { setError('Vault creation timed out. Please try again.'); }
-        else { setError('Network error: ' + err.message); }
+        else { setError('Network error. Please check your connection.'); }
         setLoading(false); return;
       } finally { clearTimeout(timeoutId); }
-      if (!res) { setError('No response received from backend.'); setLoading(false); return; }
-      const contentType = res.headers.get('Content-Type');
-      let raw = ''; let data = null;
-      try { raw = await res.text(); if (raw && contentType && contentType.includes('application/json')) data = JSON.parse(raw); }
-      catch (jsonErr) { setError('Error parsing backend response: ' + jsonErr.message); setLoading(false); return; }
-      if (data && data.auth_url) { setSuccess('Redirecting to Google sign-in…'); window.location.href = data.auth_url; return; }
-      if (data && data.message) setError('Vault creation failed: ' + data.message);
-      else if (raw) setError('Vault creation failed. Backend says: ' + raw);
-      else setError('Vault creation failed. No response from backend.');
+      if (data && data.auth_url && data.reg_id) {
+        // Bind the OAuth round-trip to this tab: the result can only be collected with this nonce.
+        savePending('registration', { reg_id: data.reg_id, nonce });
+        setSuccess('Redirecting to Google sign-in…');
+        window.location.href = data.auth_url; return;
+      }
+      setError('Vault creation failed: ' + ((data && data.message) || 'no response from server.'));
     } catch (err) { setError('Could not connect to the server. Error: ' + err.message); }
     finally { setLoading(false); }
   };
 
-  const handleUnlockLogin = async () => {
-    setError(''); setSuccess(''); setLoading(true);
-    if (!username || !password) { setError('Please enter username and password.'); setLoading(false); return; }
-    setPendingUnlock({ username, password }); setUnlockStep('uploadShare'); setLoading(false);
-  };
-
-  const handleUnlockWithShare = (goldenKey, username) => {
-    localStorage.setItem('vaultUser', username); localStorage.setItem('goldenKey', goldenKey);
+  // Called by the unlock / recovery flows with an encrypted vault token (never the key).
+  const handleUnlockWithShare = (vaultToken, username, expiresIn) => {
+    setVaultSession(username, vaultToken, expiresIn);
     setVaultPage(true); setCredentialsReady(true);
-    setUnlockStep('login'); setPendingUnlock({ username: '', password: '' });
+    setPendingUnlock({ username: '', password: '' });
     // Clear persistent state on success
     setPersistentLocalShare(null); setPersistentFileName('');
     setPersistentSessionToken(''); setPersistentUnlockSubStep(0);
-  };
-
-  const handleUnlockVault = async () => {
-    setError(''); setSuccess(''); setLoading(true);
-    try {
-      if (!username || !password || !localShare) { setError('Please enter username, password, and upload your local_share.enc file.'); setLoading(false); return; }
-      if (!API_URL) { setError('API URL is not configured.'); setLoading(false); return; }
-      const res = await fetch(`${API_URL}/api/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username, password, local_share: localShare }) });
-      const contentType = res.headers.get('Content-Type'); let raw = ''; let data = null;
-      try { raw = await res.text(); if (raw && contentType && contentType.includes('application/json')) data = JSON.parse(raw); } catch { data = null; }
-      if (data && data.status === 'success') { localStorage.setItem('goldenKey', data.golden_key); localStorage.setItem('vaultUser', username); setVaultPage(true); setSuccess('Vault unlocked!'); }
-      else { setError((data && data.message) || 'Unlock failed.'); }
-    } catch { setError('Network error unlocking vault.'); }
-    finally { setLoading(false); }
   };
 
   const handleNavigate = (target) => {
@@ -721,11 +705,11 @@ function App() {
     return <RegistrationVaultPage />;
   }
   if (vaultPage && credentialsReady && localStorage.getItem('justRegistered') !== 'true') {
-    vaultUser = localStorage.getItem('vaultUser'); goldenKey = localStorage.getItem('goldenKey');
+    const vs = getVaultSession();
     return (
-      <VaultPage username={vaultUser} goldenKey={goldenKey} onLogout={() => {
+      <VaultPage username={vs?.username} vaultToken={vs?.token} onLogout={() => {
         setVaultPage(false); setPage('login');
-        localStorage.removeItem('vaultUser'); localStorage.removeItem('goldenKey');
+        clearVaultSession();
       }} />
     );
   }
@@ -852,8 +836,8 @@ function App() {
         <motion.div key="recovery-unlock" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.3 }}>
           <RecoveryUnlockFlow
             username={username}
-            onUnlock={(goldenKey, user) => {
-              handleUnlockWithShare(goldenKey, user);
+            onUnlock={(vaultToken, user, expiresIn) => {
+              handleUnlockWithShare(vaultToken, user, expiresIn);
             }}
             onBack={() => setPage('login')}
           />
@@ -910,12 +894,11 @@ function App() {
             sessionToken={pendingSessionToken}
             initialStep={mfaStartAtVerify ? 'verify' : null}
             onComplete={(data) => {
-              const key = data?.golden_key || localStorage.getItem('goldenKey');
-              const user = data?.username || localStorage.getItem('vaultUser') || username;
+              const token = data?.vault_token;
+              const user = data?.username || username;
 
-              if (key && user) {
-                localStorage.setItem('goldenKey', key);
-                localStorage.setItem('vaultUser', user);
+              if (token && user) {
+                setVaultSession(user, token, data?.expires_in);
                 setVaultPage(true);
                 setCredentialsReady(true);
                 setPendingSessionToken(null);

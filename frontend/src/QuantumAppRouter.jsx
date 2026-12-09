@@ -1,6 +1,4 @@
-// ...existing code...
 import { default as App, AuthSuccessPage } from './App';
-  <Route path="/auth-success" element={<AuthSuccessPage />} />
 import React from 'react';
 import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
 
@@ -31,7 +29,7 @@ function Layout({ children }) {
   );
 }
 
-export default function QuantumAppRouter({ username, goldenKey, onLogout }) {
+export default function QuantumAppRouter() {
   return (
     <Layout>
 
@@ -53,11 +51,7 @@ export default function QuantumAppRouter({ username, goldenKey, onLogout }) {
           element={
             localStorage.getItem('justRegistered') === 'true'
               ? <RegistrationVaultPage />
-              : <VaultPage
-                  username={username}
-                  goldenKey={goldenKey}
-                  onLogout={onLogout}
-                />
+              : <VaultPage />
           }
         />
 

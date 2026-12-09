@@ -40,3 +40,28 @@ node_modules/
 backend/token.json
 backend/credentials.json
 .env
+# ======================
+# Local env / deploy state
+# ======================
+.env.*
+!.env.example
+!frontend/.env.example
+!frontend/.env.production
+!backend/.env.example
+.vercel/
+backend/.venv/
+.pytest_cache/
+
+# ======================
+# Never commit database exports, backups or audit output (they contain keys)
+# ======================
+backups/
+exports/
+*.dump
+*.pgdump
+*.sql.gz
+*.sql.age
+*.sql.gpg
+audit-*.json
+audit-*.txt
+pgdata/

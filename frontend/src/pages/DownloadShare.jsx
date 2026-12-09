@@ -1,8 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { motion } from 'framer-motion';
-
-console.log('[DownloadShare] Component loaded');
+import { apiPost } from '../config';
+import { setVaultSession, loadPending, savePending, clearPending } from '../session';
 
 /* ── Icons ─────────────────────────────────────────────────────── */
 function DownloadIcon({ size = 24 }) {
@@ -402,9 +402,8 @@ function DownloadBackground() {
       animId = requestAnimationFrame(draw);
     };
 
-    /* Initialize scan lines at different heights */
-    scanY1 = h * 0.3;
-    scanY2 = h * 0.7;
+    // (Removed pre-existing assignments to undeclared scanY1/scanY2: in an ES module
+    // they threw a ReferenceError inside this effect. They were never read.)
     draw();
     return () => {
       cancelAnimationFrame(animId);
@@ -605,29 +604,37 @@ export default function DownloadShare() {
   const [downloaded, setDownloaded] = useState(false);
   const navigate = useNavigate();
   const location = useLocation();
-  const params = new URLSearchParams(location.search);
+  // The backend redirect carries no secrets. The result (password-encrypted share3
+  // + a vault session token) is collected once, by the tab that started registration,
+  // using the nonce it kept in sessionStorage.
+  const cached = loadPending('regresult');
+  const [localShareData, setLocalShareData] = useState(cached?.local_share || '');
+  const [username, setUsername] = useState(cached?.username || '');
+  const [error, setError] = useState('');
+  const requested = useRef(false);
 
-  console.log('[DownloadShare] location.pathname:', location.pathname, 'location.search:', location.search);
-
-  const localShareData = params.get('local_share');
-  const goldenKey = params.get('golden_key');
-  const username = params.get('username');
-
-  let error = '';
-  if (!localShareData || !goldenKey || !username) {
-    error = 'Missing registration data. Please retry registration.';
-    console.warn('[DownloadShare] Missing registration data:', { localShareData, goldenKey, username });
-  }
-
-  if (username && goldenKey) {
-    localStorage.setItem('vaultUser', username);
-    localStorage.setItem('goldenKey', goldenKey);
-    localStorage.setItem('justRegistered', 'true');
-    console.log('[DownloadShare] Setting vaultUser:', username, 'goldenKey:', goldenKey);
-  }
+  useEffect(() => {
+    if (localShareData || requested.current) return;
+    requested.current = true;
+    const pending = loadPending('registration');
+    if (!pending) { setError('Missing registration data. Please retry registration in the same browser tab.'); return; }
+    apiPost('/api/register/result', { reg_id: pending.reg_id, nonce: pending.nonce })
+      .then((data) => {
+        if (data.status === 'success') {
+          clearPending('registration');
+          savePending('regresult', { username: data.username, local_share: data.local_share });
+          setVaultSession(data.username, data.vault_token, data.expires_in);
+          localStorage.setItem('justRegistered', 'true');
+          setUsername(data.username);
+          setLocalShareData(data.local_share);
+        } else {
+          setError(data.message || 'Could not load your registration result. Please retry registration.');
+        }
+      })
+      .catch(() => setError('Network error. Please refresh this page.'));
+  }, [localShareData]);
 
   const handleDownload = () => {
-    console.log('[DownloadShare] Download button clicked');
     if (!localShareData) return;
     setDownloading(true);
     const blob = new Blob([localShareData], { type: 'text/plain' });
@@ -638,7 +645,7 @@ export default function DownloadShare() {
     a.click();
     document.body.removeChild(a);
     setDownloading(false);
-    console.log('[DownloadShare] Navigating to /registration-vault');
+    clearPending('regresult');
     navigate('/registration-vault', { replace: true });
   };
 

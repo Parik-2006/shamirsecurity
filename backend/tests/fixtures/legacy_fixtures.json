@@ -1,0 +1,79 @@
+{
+ "generated_from": "git show main:backend/app.py",
+ "vaults": [
+  {
+   "golden_key": "19881085640378937558776115602536366010",
+   "share1": "1-49830187717634493970046214280493608258",
+   "share2": "2-79779289794890050381316312958450850506",
+   "share3": "3-109728391872145606792586411636408092754",
+   "password": "legacy-test-password-0",
+   "local_share": "6UVcaM22esU3W7BQUvMbuTo6Z0FBQUFBQnJHV2ItcndTOTdFY2tNSlczLUcxcjVjRnZTRHBSdDhBdUtPZkF2TDRXNkxGU3pyR2tKRnlTQUF0NGNFNkZCTGJGRWdhdF9zMmhjQXRjOEJVRkhMT0U3Y1JYa2VCOWZBdV9DMGdnM3hnaFV0Z19QSnRGV1B4eFVGa0xkME5ZcWJSN2ozdGk=",
+   "entries": []
+  },
+  {
+   "golden_key": "160363979609299645533653427940143855125",
+   "share1": "1-39922324742690648711580469348299983660",
+   "share2": "2-89621853336550883621194814472340217922",
+   "share3": "3-139321381930411118530809159596380452184",
+   "password": "legacy-test-password-1",
+   "local_share": "/zftPJCTxf41aQgddfGuoTo6Z0FBQUFBQnJHV2ItcGdnSzlLRkFqTV9JdDBacTYzdnVua3Q4N2RGZkhScGVhRWp3a1loTUpNUTlFNlBabE5QNzVSSVFKOUMyMlE3anVfTlZIelVNS0QxbVkwSzk1Q0wzZkRmeUhhS0ItRU01aFExY3F4Vm9BQ3d6QUI0cUdidVRKYUliYjA3V0FSN2g=",
+   "entries": [
+    {
+     "service_name": "svc0",
+     "service_username": "user0",
+     "plain": "secret-1-0",
+     "encrypted_password": "gAAAAABrGWb-6B-HABbiFZvfQYzIKZ-790PCyTCngcKwLnhgwozp6sGcS6_gOdHOlZ7Q_tr6D5d2peyggyu3Fo7WD3Jnh7VVXw=="
+    }
+   ]
+  },
+  {
+   "golden_key": "5942379233606319624372022415650451154",
+   "share1": "1-109693880900590706028044314388535353904",
+   "share2": "2-43304199107105860700029302645536150927",
+   "share3": "3-147055700774090247103701594618421053677",
+   "password": "legacy-test-password-2",
+   "local_share": "zJfo746Zo+wYO6zFBWCvozo6Z0FBQUFBQnJHV2ItSXI2cmtma25hSy1vckJvRUtQOXBscHRfRnp2d2ZlT2VyOGc5RlU3ckNFZWh5ZlkyaHZDLWY0RVRLUUtsLVJ1RTV6ejlHb3hCX25xQ1JLTUNQbkYwRTA5bGtFS0JETVh4cnNxbUNBQ3JxeXVnZXhna3dtMzFPZlE0VUFFcExGa2w=",
+   "entries": [
+    {
+     "service_name": "svc0",
+     "service_username": "user0",
+     "plain": "secret-2-0",
+     "encrypted_password": "gAAAAABrGWb-vUvsP3lIYnkYXFM8nOl2r0wS8WEIn3Sl2NZ1Bl0UXX057CFVCVVX81PVrp8Udh2jLLCHetya-qr7Hq2nbdvRkQ=="
+    },
+    {
+     "service_name": "svc1",
+     "service_username": "user1",
+     "plain": "secret-2-1",
+     "encrypted_password": "gAAAAABrGWb-eKGIsWZllczpeObLSj1ydLSbVMu3TLYF7PFUepUCTxZHqrO_0ZGmk0yjcdqoe1Ep3H_sQCaBJ5xJFyvoAAwNOw=="
+    }
+   ]
+  },
+  {
+   "golden_key": "16745643360973953141832877325555570067",
+   "share1": "1-71178287792914838878798150273739895677",
+   "share2": "2-125610932224855724615763423221924221287",
+   "share3": "3-9902393196327378621041392454224441170",
+   "password": "legacy-test-password-3",
+   "local_share": "V3EUSW5RI21om6Slh6Be6jo6Z0FBQUFBQnJHV2ItTjkxWTkzMjdXbjAzOHFXZkhzNWF4N0Q5VDlRMXNINTg3aDJhUzBUQ3pUMlVLQnJjcjkyNjBXZE1XNHVzdVNReGEtOFdtdW1mS0VZR1QzSzM2cGZCWTA1WG56c0RYb1k4UHFsaUk4c3VRN3dLRktidHNBcXdrRGpSejdqbmZpT0Y=",
+   "entries": []
+  },
+  {
+   "golden_key": "2965228802465829533173949852313720887",
+   "share1": "1-158940269595615962154711109151274341388",
+   "share2": "2-144774126928296863044560964734350856162",
+   "share3": "3-130607984260977763934410820317427370936",
+   "password": "legacy-test-password-4",
+   "local_share": "q9Cp/m/mtqRGy+NJkbrDFzo6Z0FBQUFBQnJHV2ItbmlRSDNPWno3RUtYMEVnYjNSQmhoSjFHWEx4X1p4WkpsdzVMbHhGT2szUmRQa091ekRld2c5WXZVeDYwVDczSkJ1YmtMRUFpMm1GNzM4d2s4a2RCa2RWeTJUU2M0clpzMjdoOWs5OE9WanRLY0lOZ1o4aUdHWFpBaEw5WmpvRFE=",
+   "entries": [
+    {
+     "service_name": "svc0",
+     "service_username": "user0",
+     "plain": "secret-4-0",
+     "encrypted_password": "gAAAAABrGWb-uA5xZN0vrpExW0YM439DnBqzGp_I3hIviY5syW6eML7cKhNicO2MrYbXpF9yvdHXeUOf2pHJczM012NCE1sRxw=="
+    }
+   ]
+  }
+ ],
+ "colon_salt_local_share": "YWI6OmNkZWZnaGlqa2xtbjo6Z0FBQUFBQnJHV2ItZ2lOOGtsOUo5bnpmMFp3SkQ3XzRobHFycmdGWXdCazRwNEZURVdnV3d2VVI5bnIyaTRwLVduMFQwa3VURUh0ZXpfX25nNjF6UWJmT0NpSGRJd192cW0tYjI5Ry1mSWFjRG1OU0xfdXVaWWd4eThubUlBTGRqbjJKMWsyT0FtT0Q=",
+ "legacy_parser_opens_colon_salt": false
+}

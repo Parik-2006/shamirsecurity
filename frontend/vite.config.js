@@ -9,7 +9,9 @@ export default defineConfig({
   server: {
     port: 3000,
     proxy: {
-        '/api': 'https://shamirsecurity-709.onrender.com', // Proxy API requests to Flask backend (hosted/prod)
+      // Local development: run the Flask backend on :8080 (python backend/app.py)
+      // and leave VITE_API_URL empty so the browser uses same-origin /api.
+      '/api': 'http://127.0.0.1:8080',
     },
   },
 })

@@ -2,7 +2,7 @@ import React, { useState, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { TOTPInput } from '../pages/TOTPSetup';
 
-const API_URL = "https://shamirsecurity-098.onrender.com";
+import { apiPost } from '../config';
 
 const ArrowLeftIcon = () => (
   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -52,15 +52,15 @@ export default function NormalUnlockFlow({ username, password, onUnlock, onBack,
     setError(''); setLoading(true);
     try {
       if (!localShare) { setError('Please upload your local_share.enc file.'); return; }
-      const res = await fetch(`${API_URL}/api/unlock/verify-share`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username, password, local_share: localShare }),
-      });
-      const data = await res.json();
+      const data = await apiPost('/api/unlock/verify-share', { username, password, local_share: localShare });
       if (data.status === 'success') {
         setSessionToken(data.session_token);
         setStep(1);
-        setInfo('Share verified ✓ — Enter your Google Authenticator code.');
+        setInfo(!data.totp_enrolled
+          ? 'Share verified ✓ — No authenticator is enrolled yet: use "Need to setup QR code?" below.'
+          : data.totp_legacy
+            ? 'Share verified ✓ — Security update: please re-enrol your authenticator with "Need to setup QR code?" below (your old QR code may have been exposed).'
+            : 'Share verified ✓ — Enter your Google Authenticator code.');
       } else {
         setError(data.message || 'Share verification failed.');
       }
@@ -72,13 +72,9 @@ export default function NormalUnlockFlow({ username, password, onUnlock, onBack,
     if (totpCode.length !== 6) { setError('Please enter all 6 digits.'); return; }
     setError(''); setLoading(true);
     try {
-      const res = await fetch(`${API_URL}/api/unlock/complete`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ session_token: sessionToken, totp_code: totpCode }),
-      });
-      const data = await res.json();
-      if (data.status === 'success') {
-        onUnlock(data.golden_key, data.username || username);
+      const data = await apiPost('/api/unlock/complete', { session_token: sessionToken, totp_code: totpCode });
+      if (data.status === 'success' && data.vault_token) {
+        onUnlock(data.vault_token, data.username || username, data.expires_in);
       } else {
         setError(data.message || 'TOTP verification failed.');
       }

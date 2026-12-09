@@ -1,1147 +1,1256 @@
 #!/usr/bin/env python
 # =============================================================================
 # Shamir Vault Backend — app.py
-# Flows:
-#   1. Registration  : POST /api/register/init → OAuth → /api/google/callback
-#   2. Unlock (normal): POST /api/unlock/verify-share → POST /api/totp/verify
-#                       → POST /api/unlock/complete
-#   3. Recovery       : GET  /api/recovery/init → OAuth → /api/recovery/callback
-#                       → POST /api/totp/verify (recovery) → POST /api/recovery/complete
-#   4. Vault ops      : POST /api/add_password, POST /api/get_passwords
+#
+# Flows (all JSON under /api):
+#   1. Registration  : POST /api/register/init  → Google OAuth → GET /api/google/callback
+#                      → POST /api/register/result (one-time, nonce-bound)
+#   2. Normal unlock : POST /api/unlock/verify-share → [POST /api/totp/setup]
+#                      → POST /api/unlock/complete   → vault token
+#   3. Recovery      : POST /api/recovery/init → Google OAuth → GET /api/recovery/callback
+#                      → POST /api/recovery/complete (TOTP + user-chosen password)
+#   4. Vault ops     : POST /api/add_password, POST /api/get_passwords
+#                      (Authorization: Bearer <vault token>)
+#
+# Security model (see SECURITY.md):
+#   * Supabase is reached ONLY with a server-side secret/service-role key.
+#     The anon/publishable key is refused.
+#   * The golden key never leaves the server in clear: the browser holds an
+#     encrypted, short-lived vault token instead.
+#   * Every secret is required from the environment; nothing falls back to a
+#     hardcoded or random value.
 # =============================================================================
 
-import os, json, base64, random, hashlib, io, time, secrets, logging, traceback
-from functools import wraps
-from flask import Flask, request, jsonify, redirect, send_from_directory
-from flask_cors import CORS
-from cryptography.fernet import Fernet
-from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
+import base64
+import functools
+import hashlib
+import hmac
+import io
+import json
+import logging
+import os
+import random
+import re
+import secrets
+import time
+import urllib.parse
+import uuid
+
+from cryptography.fernet import Fernet, InvalidToken
 from cryptography.hazmat.primitives import hashes
-from supabase import create_client, ClientOptions
-import httpx
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
+from flask import Flask, jsonify, redirect, request
 import pyotp
-import jwt as pyjwt  # PyJWT
 
-# Google OAuth
-from google.oauth2.credentials import Credentials
-from google_auth_oauthlib.flow import Flow
-from google.auth.transport.requests import Request
-from googleapiclient.discovery import build
-from googleapiclient.http import MediaIoBaseUpload, MediaIoBaseDownload
+log = logging.getLogger("shamir")
+logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"))
+
+APP_VERSION = "2.0.0-security"
+
 # ---------------------------------------------------------------------------
-# App & CORS
+# Tunables
 # ---------------------------------------------------------------------------
-app = Flask(__name__)
-app.secret_key = os.environ.get('FLASK_SECRET_KEY', secrets.token_hex(32))
-JWT_SECRET = os.environ.get('JWT_SECRET', secrets.token_hex(32))  # sign session tokens
+SHARE_SESSION_TTL = 300          # share-verified token (password + file proven)
+VAULT_SESSION_TTL = 30 * 60      # vault token
+REGISTRATION_TTL = 15 * 60       # OAuth must finish within this window
+REGISTRATION_RESULT_TTL = 60 * 60
+RECOVERY_TTL = 15 * 60
+RECOVERY_MAX_ATTEMPTS = 5
+PBKDF2_LEGACY_ITERATIONS = 100_000   # local_share.enc v1 (never change: existing files)
+PBKDF2_V2_ITERATIONS = 600_000       # local_share.enc v2 (OWASP 2023 for SHA-256)
+LOCAL_SHARE_V2_MAGIC = b"SV2"
+TOTP_ENC_PREFIX = "enc:v1:"
+KEY_CHECK_INFO = b"shamir-vault-key-check-v1"
 
-# Configuration (Dynamic Defaults)
-# FINAL PRODUCTION URLS:
-FRONTEND_URL = os.environ.get('FRONTEND_URL', 'https://shamirsecurity-1-aclh.onrender.com').rstrip('/')
-BACKEND_URL  = os.environ.get('BACKEND_URL', 'https://shamirsecurity-098.onrender.com').rstrip('/')
-
-CORS(app, resources={r"/api/*": {"origins": [
-    "*",
-    "http://localhost:3000",
-    "http://localhost:5173",
-    "http://127.0.0.1:3000",
-    FRONTEND_URL,
-    BACKEND_URL,
-    "https://shamirsecurity.onrender.com",
-    "https://shamirsecurity-1-aclh.onrender.com",
-    "https://shamirsecurity-098.onrender.com",
-]}}, supports_credentials=True)
-
-SUPABASE_URL  = os.environ.get('SUPABASE_URL',  'https://tacsrdvzgcsucparujcr.supabase.co')
-SUPABASE_KEY  = os.environ.get('SUPABASE_KEY',  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InRhY3NyZHZ6Z2NzdWNwYXJ1amNyIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjY3NDE5NjYsImV4cCI6MjA4MjMxNzk2Nn0.bp5qZG28mODVoeSIEWoWF-tbwtmCIXM1GQ1JvM9XmpA')
+NEW_USERNAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._@-]{2,63}$")
+MIN_PASSWORD_LEN = 8
+MAX_PASSWORD_LEN = 1024
+MAX_FIELD_LEN = 512
+MAX_SECRET_LEN = 4096
 
 GOOGLE_SCOPES = [
-    'https://www.googleapis.com/auth/drive.file',
-    'https://www.googleapis.com/auth/userinfo.email',
-    'https://www.googleapis.com/auth/userinfo.profile',
-    'openid',
+    "https://www.googleapis.com/auth/drive.file",
+    "https://www.googleapis.com/auth/userinfo.email",
+    "https://www.googleapis.com/auth/userinfo.profile",
+    "openid",
 ]
-# OAuth Redirects (Derived from BACKEND_URL)
-GOOGLE_REDIRECT_URI          = os.environ.get('GOOGLE_REDIRECT_URI',          f"{BACKEND_URL}/api/google/callback")
-GOOGLE_RECOVERY_REDIRECT_URI = os.environ.get('GOOGLE_RECOVERY_REDIRECT_URI', f"{BACKEND_URL}/api/recovery/callback")
-
-# Session token TTL for the share-verified step (seconds)
-SHARE_SESSION_TTL = 300   # 5 min — user must complete TOTP in this window
 
 # ---------------------------------------------------------------------------
-# Supabase client
+# Configuration (read from the environment, validated, never defaulted)
 # ---------------------------------------------------------------------------
-supabase = create_client(
-    SUPABASE_URL, SUPABASE_KEY,
-    options=ClientOptions(postgrest_client_timeout=120, storage_client_timeout=120)
+REQUIRED_ENV = (
+    "SUPABASE_URL",
+    "SUPABASE_SERVICE_ROLE_KEY",
+    "JWT_SECRET",
+    "DATA_ENCRYPTION_KEY",
+    "FRONTEND_URL",
+    "GOOGLE_CREDENTIALS_JSON",
 )
 
-print(f"[INIT] Supabase client created")
-print(f"[INIT] Frontend : {FRONTEND_URL}")
-print(f"[INIT] Backend  : {BACKEND_URL}")
+
+class ConfigError(RuntimeError):
+    pass
+
+
+def _b64url_json(segment):
+    pad = "=" * (-len(segment) % 4)
+    return json.loads(base64.urlsafe_b64decode(segment + pad))
+
+
+def assert_server_side_key(key):
+    """Refuse any Supabase key that is not a server-side (secret/service_role) key."""
+    if not key:
+        raise ConfigError("SUPABASE_SERVICE_ROLE_KEY is not set")
+    if key.startswith("sb_publishable_"):
+        raise ConfigError("SUPABASE_SERVICE_ROLE_KEY is a publishable key; a secret key is required")
+    if key.startswith("sb_secret_"):
+        return
+    parts = key.split(".")
+    if len(parts) == 3:
+        try:
+            role = _b64url_json(parts[1]).get("role")
+        except Exception:
+            raise ConfigError("SUPABASE_SERVICE_ROLE_KEY is not a valid key")
+        if role != "service_role":
+            raise ConfigError("SUPABASE_SERVICE_ROLE_KEY must have role=service_role (got a non-server key)")
+        return
+    raise ConfigError("SUPABASE_SERVICE_ROLE_KEY has an unrecognised format")
+
+
+def _load_config():
+    env = os.environ
+    missing = [k for k in REQUIRED_ENV if not env.get(k)]
+    if missing:
+        raise ConfigError("Missing required environment variables: " + ", ".join(missing))
+    assert_server_side_key(env["SUPABASE_SERVICE_ROLE_KEY"])
+    if len(env["JWT_SECRET"]) < 32:
+        raise ConfigError("JWT_SECRET must be at least 32 characters")
+    try:
+        Fernet(env["DATA_ENCRYPTION_KEY"].encode())
+    except Exception:
+        raise ConfigError("DATA_ENCRYPTION_KEY must be a Fernet key (Fernet.generate_key())")
+    try:
+        creds = json.loads(env["GOOGLE_CREDENTIALS_JSON"])
+        if "web" not in creds and "installed" not in creds:
+            raise ValueError
+    except Exception:
+        raise ConfigError("GOOGLE_CREDENTIALS_JSON must be the OAuth client JSON ('web' or 'installed')")
+
+    frontend = env["FRONTEND_URL"].rstrip("/")
+    backend = env.get("BACKEND_URL", "").rstrip("/") or frontend   # same origin on Vercel
+    for name, url in (("FRONTEND_URL", frontend), ("BACKEND_URL", backend)):
+        if not re.match(r"^https://[^/\s]+$", url) and not re.match(r"^http://(localhost|127\.0\.0\.1)(:\d+)?$", url):
+            raise ConfigError(f"{name} must be an https origin (no path)")
+
+    origins = {frontend}
+    for o in env.get("ALLOWED_ORIGINS", "").split(","):
+        o = o.strip().rstrip("/")
+        if o:
+            if o == "*":
+                raise ConfigError("ALLOWED_ORIGINS must not contain '*'")
+            origins.add(o)
+
+    return {
+        "supabase_url": env["SUPABASE_URL"],
+        "supabase_key": env["SUPABASE_SERVICE_ROLE_KEY"],
+        "jwt_secret": env["JWT_SECRET"].encode(),
+        "data_key": env["DATA_ENCRYPTION_KEY"].encode(),
+        "google_creds": json.loads(env["GOOGLE_CREDENTIALS_JSON"]),
+        "frontend_url": frontend,
+        "backend_url": backend,
+        "redirect_uri": env.get("GOOGLE_REDIRECT_URI") or f"{backend}/api/google/callback",
+        "recovery_redirect_uri": env.get("GOOGLE_RECOVERY_REDIRECT_URI") or f"{backend}/api/recovery/callback",
+        "allowed_origins": sorted(origins),
+    }
+
+
+_state = {"config": None, "supabase": None}
+
+
+def cfg():
+    if _state["config"] is None:
+        _state["config"] = _load_config()
+    return _state["config"]
+
+
+def config_ok():
+    try:
+        cfg()
+        return True
+    except ConfigError:
+        return False
+
+
+def get_supabase():
+    if _state["supabase"] is None:
+        from supabase import ClientOptions, create_client
+        c = cfg()
+        _state["supabase"] = create_client(
+            c["supabase_url"], c["supabase_key"],
+            options=ClientOptions(postgrest_client_timeout=10, storage_client_timeout=10),
+        )
+    return _state["supabase"]
+
+
+def reset_state(supabase_client=None):
+    """Test hook: drop cached config/clients (optionally inject a fake client)."""
+    _state["config"] = None
+    _state["supabase"] = supabase_client
+
 
 # ---------------------------------------------------------------------------
-# Error handlers
+# App, CORS, headers, errors
 # ---------------------------------------------------------------------------
+app = Flask(__name__)
+app.config["MAX_CONTENT_LENGTH"] = 64 * 1024
+
+
+def _cors_origins():
+    try:
+        return cfg()["allowed_origins"]
+    except ConfigError:
+        return []
+
+
+# Explicit origin allow-list (no wildcard, no credentials: no cookies are used).
+@app.before_request
+def _check_origin():
+    origin = request.headers.get("Origin")
+    request._sv_origin_ok = bool(origin) and origin.rstrip("/") in _cors_origins()
+
+
+@app.before_request
+def _require_config():
+    # Fail closed: no API route runs with missing/unsafe configuration.
+    if request.path.startswith("/api/") and request.path != "/api/health":
+        cfg()
+
+
+@app.after_request
+def _security_headers(resp):
+    origin = request.headers.get("Origin")
+    resp.headers.pop("Access-Control-Allow-Origin", None)
+    resp.headers.pop("Access-Control-Allow-Credentials", None)
+    if origin and getattr(request, "_sv_origin_ok", False):
+        resp.headers["Access-Control-Allow-Origin"] = origin
+        resp.headers["Vary"] = "Origin"
+        resp.headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization"
+        resp.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers["Referrer-Policy"] = "no-referrer"
+    resp.headers["X-Frame-Options"] = "DENY"
+    if request.path.startswith("/api/"):
+        resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+class ApiError(Exception):
+    def __init__(self, message, status=400, code="BAD_REQUEST"):
+        super().__init__(message)
+        self.message, self.status, self.code = message, status, code
+
+
+@app.errorhandler(ApiError)
+def _api_error(e):
+    return jsonify({"status": "error", "code": e.code, "message": e.message}), e.status
+
+
+@app.errorhandler(ConfigError)
+def _config_error(e):
+    log.error("configuration error: %s", e)
+    return jsonify({"status": "error", "code": "SERVER_MISCONFIGURED",
+                    "message": "Service is not configured."}), 503
+
+
 @app.errorhandler(404)
-def not_found_error(error):
-    return jsonify({"status": "error", "message": "Not Found", "code": 404}), 404
+def _not_found(_e):
+    return jsonify({"status": "error", "code": "NOT_FOUND", "message": "Not Found"}), 404
+
+
+@app.errorhandler(405)
+def _method_not_allowed(_e):
+    return jsonify({"status": "error", "code": "METHOD_NOT_ALLOWED", "message": "Method not allowed"}), 405
+
+
+@app.errorhandler(413)
+def _too_large(_e):
+    return jsonify({"status": "error", "code": "TOO_LARGE", "message": "Request too large"}), 413
+
 
 @app.errorhandler(Exception)
-def handle_exception(e):
-    traceback.print_exc()
+def _unhandled(e):
     from werkzeug.exceptions import HTTPException
     if isinstance(e, HTTPException):
-        return jsonify({"status": "error", "message": e.description, "code": e.code}), e.code
-    return jsonify({"status": "error", "message": str(e), "code": 500}), 500
+        return jsonify({"status": "error", "code": "HTTP_ERROR", "message": e.name}), e.code
+    error_id = uuid.uuid4().hex[:12]
+    log.exception("unhandled error id=%s", error_id)
+    return jsonify({"status": "error", "code": "INTERNAL",
+                    "message": f"Internal error (ref {error_id})."}), 500
+
+
+def body():
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        raise ApiError("JSON body required", 400)
+    return data
+
+
+def field(data, name, required=True, max_len=MAX_FIELD_LEN, strip=True):
+    v = data.get(name, "")
+    if v is None:
+        v = ""
+    if not isinstance(v, str):
+        raise ApiError(f"{name} must be a string", 400)
+    if strip:
+        v = v.strip()
+    if required and not v:
+        raise ApiError(f"{name} required", 400)
+    if len(v) > max_len:
+        raise ApiError(f"{name} too long", 400)
+    return v
+
+
+def existing_username(data):
+    u = field(data, "username", max_len=128)
+    if any(ord(ch) < 32 for ch in u):
+        raise ApiError("Invalid username", 400)
+    return u
+
+
+def check_new_password(pw):
+    if not (MIN_PASSWORD_LEN <= len(pw) <= MAX_PASSWORD_LEN):
+        raise ApiError(f"Password must be {MIN_PASSWORD_LEN}-{MAX_PASSWORD_LEN} characters", 400, "WEAK_PASSWORD")
+
+
+def check_nonce(n):
+    if not re.fullmatch(r"[A-Za-z0-9_-]{32,128}", n or ""):
+        raise ApiError("A valid client nonce is required", 400)
+
+
+def sha256_hex(s):
+    return hashlib.sha256(s.encode()).hexdigest()
+
+
+def frontend_redirect(path, **params):
+    q = urllib.parse.urlencode(params)
+    return redirect(f"{cfg()['frontend_url']}{path}" + (f"?{q}" if q else ""), code=302)
+
+
+def client_ip():
+    # Vercel overwrites x-forwarded-for / x-real-ip with the real client address.
+    ip = request.headers.get("x-real-ip") or (request.headers.get("x-forwarded-for", "").split(",")[0])
+    return (ip or request.remote_addr or "unknown").strip()
+
 
 # ---------------------------------------------------------------------------
-# Helpers
+# Supabase helpers
 # ---------------------------------------------------------------------------
-
-def supabase_retry(operation, max_retries=3, delay=2):
-    last_error = None
-    for attempt in range(max_retries):
-        try:
-            return operation()
-        except Exception as e:
-            last_error = e
-            print(f"[SUPABASE] Attempt {attempt+1}/{max_retries} failed: {e}")
-            if attempt < max_retries - 1:
-                time.sleep(delay)
-    raise last_error
+def db():
+    return get_supabase()
 
 
-def check_frontend_build():
-    dist_dir  = os.path.join(os.path.dirname(__file__), '..', 'frontend', 'dist')
-    index_path = os.path.join(dist_dir, 'index.html')
-    if not os.path.exists(index_path):
-        logging.warning('FRONTEND BUILD MISSING: index.html not found in dist folder!')
+def rate_limit(name, key, limit, window):
+    """Fixed-window limiter stored in Supabase (works across stateless instances).
+    Fails closed: if the limiter is unavailable the request is refused."""
+    bucket = f"{name}:{sha256_hex(key)[:40]}"
+    try:
+        res = db().rpc("sv_rate_limit_hit", {
+            "p_bucket": bucket, "p_window_seconds": int(window), "p_max": int(limit),
+        }).execute()
+        allowed = res.data
+        if isinstance(allowed, list):
+            allowed = allowed[0] if allowed else False
+        if isinstance(allowed, dict):
+            allowed = next(iter(allowed.values()), False)
+    except Exception:
+        log.exception("rate limiter unavailable")
+        raise ApiError("Service temporarily unavailable", 503, "RATE_LIMITER_UNAVAILABLE")
+    if not allowed:
+        raise ApiError("Too many attempts. Please wait and try again.", 429, "RATE_LIMITED")
 
 
-def get_google_flow(recovery=False):
-    """Return an OAuth Flow, using login or recovery redirect URI."""
-    env_json = os.environ.get('GOOGLE_CREDENTIALS_JSON')
-    if not env_json:
-        raise FileNotFoundError("GOOGLE_CREDENTIALS_JSON env var not set.")
-    creds_data = json.loads(env_json)
-    redirect_uri = GOOGLE_RECOVERY_REDIRECT_URI if recovery else GOOGLE_REDIRECT_URI
+def limit_ip_and_user(name, username, ip_limit, user_limit, window):
+    rate_limit(f"{name}:ip", client_ip(), ip_limit, window)
+    if username:
+        rate_limit(f"{name}:user", username.lower(), user_limit, window)
 
-    if 'web' in creds_data:
-        ru = creds_data['web'].get('redirect_uris', [])
-        if redirect_uri not in ru:
-            ru.append(redirect_uri)
-        creds_data['web']['redirect_uris'] = ru
-        flow = Flow.from_client_config({'web': creds_data['web']}, scopes=GOOGLE_SCOPES)
-    elif 'installed' in creds_data:
-        client_config = {'web': {
-            'client_id':     creds_data['installed']['client_id'],
-            'client_secret': creds_data['installed']['client_secret'],
-            'auth_uri':      creds_data['installed'].get('auth_uri',  'https://accounts.google.com/o/oauth2/auth'),
-            'token_uri':     creds_data['installed'].get('token_uri', 'https://oauth2.googleapis.com/token'),
-            'redirect_uris': [redirect_uri],
-        }}
-        flow = Flow.from_client_config(client_config, scopes=GOOGLE_SCOPES)
-    else:
-        raise RuntimeError("credentials.json must contain 'web' or 'installed' key.")
-    flow.redirect_uri = redirect_uri
-    return flow
+
+def get_share2(username):
+    resp = (db().table("shares").select("share_data")
+            .eq("username", username).not_.is_("share_data", "null").execute())
+    return resp.data[0]["share_data"] if resp.data else None
+
+
+def get_account(username):
+    resp = db().table("vault_accounts").select("*").eq("username", username).execute()
+    return resp.data[0] if resp.data else None
+
+
+def username_taken(username):
+    if get_share2(username) or get_account(username):
+        return True
+    resp = db().table("totp_secrets").select("username").eq("username", username).execute()
+    return bool(resp.data)
+
+
+def vault_rows(username):
+    resp = (db().table("shares").select("*").eq("username", username)
+            .not_.is_("encrypted_password", "null").execute())
+    return resp.data or []
 
 
 # ---------------------------------------------------------------------------
-# Shamir Math
+# Shamir Math  (UNCHANGED — must stay bit-compatible with existing shares)
 # ---------------------------------------------------------------------------
 PRIME = 2**127 - 1
 
+
 def make_random_shares(secret_int, minimum, shares, prime=PRIME):
-    poly = [secret_int] + [random.SystemRandom().randint(0, prime-1) for _ in range(minimum-1)]
+    poly = [secret_int] + [random.SystemRandom().randint(0, prime - 1) for _ in range(minimum - 1)]
     return [(i, sum(coef * pow(i, exp) for exp, coef in enumerate(poly)) % prime)
-            for i in range(1, shares+1)]
+            for i in range(1, shares + 1)]
+
 
 def recover_secret(shares, prime=PRIME):
     x_s, y_s = zip(*shares)
     return _lagrange_interpolate(0, x_s, y_s, prime)
 
+
 def _lagrange_interpolate(x, x_s, y_s, p):
     k = len(x_s)
+
     def PI(vals):
         acc = 1
-        for v in vals: acc *= v
+        for v in vals:
+            acc *= v
         return acc
     nums, dens = [], []
     for i in range(k):
-        others = list(x_s); cur = others.pop(i)
+        others = list(x_s)
+        cur = others.pop(i)
         nums.append(PI(x - o for o in others))
         dens.append(PI(cur - o for o in others))
     den = PI(dens)
-    num = sum(_divmod(nums[i]*den*y_s[i] % p, dens[i], p) for i in range(k))
+    num = sum(_divmod(nums[i] * den * y_s[i] % p, dens[i], p) for i in range(k))
     return (_divmod(num, den, p) + p) % p
+
 
 def _extended_gcd(a, b):
     x, last_x, y, last_y = 0, 1, 1, 0
     while b:
-        q = a // b; a, b = b, a%b; x, last_x = last_x-q*x, x; y, last_y = last_y-q*y, y
+        q = a // b
+        a, b = b, a % b
+        x, last_x = last_x - q * x, x
+        y, last_y = last_y - q * y, y
     return last_x, last_y
+
 
 def _divmod(num, den, p):
     inv, _ = _extended_gcd(den % p, p)
     return num * inv
 
-def derive_key(password, salt):
-    kdf = PBKDF2HMAC(algorithm=hashes.SHA256(), length=32, salt=salt, iterations=100_000)
+
+def parse_share(s, expected_x=None):
+    if not isinstance(s, str) or not re.fullmatch(r"\d{1,3}-\d{1,60}", s.strip()):
+        raise ValueError("malformed share")
+    x, y = (int(v) for v in s.strip().split("-"))
+    if not (0 < x < 256 and 0 <= y < PRIME):
+        raise ValueError("share out of range")
+    if expected_x is not None and x != expected_x:
+        raise ValueError("unexpected share index")
+    return (x, y)
+
+
+def share_at(shares, x):
+    """Evaluate the degree-1 polynomial defined by two shares at index x.
+    With a 2-of-3 scheme, share1 + share2 determine share3 exactly."""
+    x_s, y_s = zip(*shares)
+    return (x, _lagrange_interpolate(x, x_s, y_s, PRIME))
+
+
+# ---------------------------------------------------------------------------
+# Local share file crypto
+#   v1 (legacy): base64( salt[16] || b"::" || Fernet(PBKDF2-100k) )
+#   v2 (new)   : base64( b"SV2" || salt[16] || Fernet(PBKDF2-600k) )
+# ---------------------------------------------------------------------------
+def derive_key(password, salt, iterations=PBKDF2_LEGACY_ITERATIONS):
+    kdf = PBKDF2HMAC(algorithm=hashes.SHA256(), length=32, salt=salt, iterations=iterations)
     return base64.urlsafe_b64encode(kdf.derive(password.encode()))
+
 
 def golden_int_to_fernet(golden_int):
     key_bytes = hashlib.sha256(str(golden_int).encode()).digest()
     return base64.urlsafe_b64encode(key_bytes)
 
+
+def _decrypt_v1(raw, password):
+    # Fixed offsets: the legacy writer always used a 16-byte salt. The old
+    # split(b"::") parser broke whenever the random salt itself contained "::".
+    if len(raw) < 19 or raw[16:18] != b"::":
+        raise InvalidToken()
+    return Fernet(derive_key(password, raw[:16])).decrypt(raw[18:]).decode()
+
+
+def _decrypt_v2(raw, password):
+    salt, token = raw[3:19], raw[19:]
+    return Fernet(derive_key(password, salt, PBKDF2_V2_ITERATIONS)).decrypt(token).decode()
+
+
 def decrypt_local_share(local_share_package, password):
-    """Decrypt local_share.enc, return share string e.g. '2-1234567'."""
-    raw  = base64.b64decode(local_share_package)
-    salt, encrypted_data = raw.split(b"::")
-    f    = Fernet(derive_key(password, salt))
-    return f.decrypt(encrypted_data).decode()
+    """Decrypt local_share.enc (v1 or v2); return the share string e.g. '3-1234'."""
+    try:
+        raw = base64.b64decode(local_share_package.strip(), validate=True)
+    except Exception:
+        raise InvalidToken()
+    if raw.startswith(LOCAL_SHARE_V2_MAGIC):
+        try:
+            return _decrypt_v2(raw, password)
+        except InvalidToken:
+            pass   # a legacy salt could start with "SV2" by chance: fall through
+    return _decrypt_v1(raw, password)
+
 
 def encrypt_share(share_str, password):
-    """Encrypt a share string with password, return base64 package."""
+    """Encrypt a share string with a password (v2 format)."""
     salt = os.urandom(16)
-    f    = Fernet(derive_key(password, salt))
-    enc  = f.encrypt(share_str.encode())
-    return base64.b64encode(salt + b"::" + enc).decode()
+    token = Fernet(derive_key(password, salt, PBKDF2_V2_ITERATIONS)).encrypt(share_str.encode())
+    return base64.b64encode(LOCAL_SHARE_V2_MAGIC + salt + token).decode()
 
-def issue_session_token(username, share3_str, ttl=SHARE_SESSION_TTL):
-    """JWT containing username + decrypted share3 (for the next step)."""
-    payload = {
-        "username": username,
-        "share3":   share3_str,
-        "exp":      time.time() + ttl,
-        "purpose":  "share_verified",
-    }
-    return pyjwt.encode(payload, JWT_SECRET, algorithm="HS256")
 
-def verify_session_token(token, purpose="share_verified"):
+# ---------------------------------------------------------------------------
+# Server-side sealing (sessions) and at-rest encryption
+# ---------------------------------------------------------------------------
+def _hkdf(secret, info):
+    return base64.urlsafe_b64encode(
+        HKDF(algorithm=hashes.SHA256(), length=32, salt=None, info=info).derive(secret))
+
+
+def _session_fernet():
+    return Fernet(_hkdf(cfg()["jwt_secret"], b"shamir-session-token-v2"))
+
+
+def _data_fernet():
+    return Fernet(cfg()["data_key"])
+
+
+def seal_token(purpose, ttl, **claims):
+    now = int(time.time())
+    payload = {"p": purpose, "iat": now, "exp": now + ttl, "jti": secrets.token_urlsafe(12), **claims}
+    return _session_fernet().encrypt(json.dumps(payload).encode()).decode()
+
+
+def open_token(token, purpose):
+    if not token or not isinstance(token, str) or len(token) > MAX_SECRET_LEN:
+        raise ApiError("Session missing. Please start again.", 401, "SESSION_INVALID")
     try:
-        payload = pyjwt.decode(token, JWT_SECRET, algorithms=["HS256"])
-        if payload.get("purpose") != purpose:
-            raise ValueError("Wrong token purpose")
-        return payload
-    except pyjwt.ExpiredSignatureError:
-        raise ValueError("Session expired. Please start unlock again.")
-    except Exception as e:
-        raise ValueError(f"Invalid session token: {e}")
+        payload = json.loads(_session_fernet().decrypt(token.encode()))
+    except Exception:
+        raise ApiError("Session invalid. Please start again.", 401, "SESSION_INVALID")
+    if payload.get("p") != purpose:
+        raise ApiError("Session invalid. Please start again.", 401, "SESSION_INVALID")
+    if time.time() > payload.get("exp", 0):
+        raise ApiError("Session expired. Please start again.", 401, "SESSION_EXPIRED")
+    return payload
 
-def get_totp_secret(username):
-    """Fetch the stored TOTP secret for a user from Supabase."""
-    resp = supabase_retry(
-        lambda: supabase.table("totp_secrets")
-                        .select("secret")
-                        .eq("username", username)
-                        .execute()
-    )
-    if not resp.data:
-        return None
-    return resp.data[0]["secret"]
+
+def encrypt_at_rest(obj):
+    return _data_fernet().encrypt(json.dumps(obj).encode()).decode()
+
+
+def decrypt_at_rest(blob):
+    return json.loads(_data_fernet().decrypt(blob.encode()))
+
+
+def bearer_token():
+    h = request.headers.get("Authorization", "")
+    return h[7:].strip() if h.lower().startswith("bearer ") else ""
+
+
+def issue_vault_token(username, golden_int):
+    return seal_token("vault", VAULT_SESSION_TTL, u=username, k=str(golden_int))
+
+
+def require_vault(fn):
+    @functools.wraps(fn)
+    def wrapper(*a, **kw):
+        p = open_token(bearer_token(), "vault")
+        return fn(p["u"], int(p["k"]), *a, **kw)
+    return wrapper
+
+
+# ---------------------------------------------------------------------------
+# Key verification: distinguish "empty vault" from "wrong key"
+# ---------------------------------------------------------------------------
+def key_check_value(golden_int):
+    return hmac.new(golden_int_to_fernet(golden_int), KEY_CHECK_INFO, hashlib.sha256).hexdigest()
+
+
+def assess_key(username, golden_int, rows=None):
+    """Return 'verified', 'empty' or 'mismatch' for a reconstructed golden key."""
+    acct = get_account(username)
+    if acct and acct.get("key_check"):
+        return "verified" if hmac.compare_digest(acct["key_check"], key_check_value(golden_int)) else "mismatch"
+    rows = vault_rows(username) if rows is None else rows
+    if not rows:
+        return "empty"
+    f = Fernet(golden_int_to_fernet(golden_int))
+    for r in rows:
+        try:
+            f.decrypt(r["encrypted_password"].encode())
+            return "verified"
+        except Exception:
+            continue
+    return "mismatch"
+
+
+def pin_key_check(username, golden_int, google_sub=None):
+    """Store the verifier once the key is known-good (or defines the first entry)."""
+    acct = get_account(username)
+    kc = key_check_value(golden_int)
+    if acct is None:
+        row = {"username": username, "key_check": kc, "created_at": time.time(), "updated_at": time.time()}
+        if google_sub:
+            row["google_sub"] = google_sub
+        db().table("vault_accounts").insert(row).execute()
+        return
+    update = {}
+    if not acct.get("key_check"):
+        update["key_check"] = kc
+    if google_sub and not acct.get("google_sub"):
+        update["google_sub"] = google_sub
+    if update:
+        update["updated_at"] = time.time()
+        db().table("vault_accounts").update(update).eq("username", username).execute()
+
+
+KEY_MISMATCH_MSG = ("Your shares reconstruct a key that does not match your stored vault entries. "
+                    "This account needs assisted repair; no data was changed.")
+
+
+# ---------------------------------------------------------------------------
+# TOTP
+# ---------------------------------------------------------------------------
+def _totp_row(username):
+    resp = db().table("totp_secrets").select("*").eq("username", username).execute()
+    return resp.data[0] if resp.data else None
+
+
+def _totp_secret_plain(stored):
+    if stored.startswith(TOTP_ENC_PREFIX):
+        return _data_fernet().decrypt(stored[len(TOTP_ENC_PREFIX):].encode()).decode()
+    return stored   # legacy plaintext secret
+
 
 def verify_totp(username, code):
-    """Return True if code is valid for user's TOTP secret."""
-    secret = get_totp_secret(username)
-    if not secret:
-        return False, "TOTP not set up for this user."
-    totp = pyotp.TOTP(secret)
-    # allow 1-step drift (30s window)
-    if totp.verify(code, valid_window=1):
-        return True, "OK"
-    return False, "Invalid or expired TOTP code."
+    """Verify a 6-digit code once (replay-protected). Returns (ok, reason)."""
+    if not re.fullmatch(r"\d{6}", code or ""):
+        return False, "Enter the 6-digit code."
+    row = _totp_row(username)
+    if not row:
+        return False, "Authenticator not set up for this vault."
+    totp = pyotp.TOTP(_totp_secret_plain(row["secret"]))
+    now_step = int(time.time()) // 30
+    matched = None
+    for step in (now_step - 1, now_step, now_step + 1):
+        if hmac.compare_digest(totp.at(step * 30), code):
+            matched = step
+            break
+    if matched is None:
+        return False, "Invalid or expired code."
+    # Atomic single-use: only succeeds if this step is newer than the last used one.
+    # A NEW enrolment (confirmed = FALSE) becomes confirmed by its first valid code.
+    # A LEGACY row (confirmed IS NULL) stays NULL: its secret is presumed exposed and
+    # must remain replaceable by the owner via /api/totp/setup.
+    update = {"last_used_step": matched}
+    if row.get("confirmed") is False:
+        update["confirmed"] = True
+    res = (db().table("totp_secrets")
+           .update(update)
+           .eq("username", username)
+           .or_(f"last_used_step.is.null,last_used_step.lt.{matched}")
+           .execute())
+    if not res.data:
+        return False, "This code was already used. Wait for the next one."
+    return True, "OK"
 
 
 # ---------------------------------------------------------------------------
-# Health & Static
+# Google OAuth / Drive  (imports are lazy: keeps cold starts and tests light)
 # ---------------------------------------------------------------------------
+def get_google_flow(recovery=False):
+    from google_auth_oauthlib.flow import Flow
+    c = cfg()
+    creds_data = json.loads(json.dumps(c["google_creds"]))
+    redirect_uri = c["recovery_redirect_uri"] if recovery else c["redirect_uri"]
+    src = creds_data.get("web") or creds_data.get("installed")
+    client_config = {"web": {
+        "client_id": src["client_id"],
+        "client_secret": src["client_secret"],
+        "auth_uri": src.get("auth_uri", "https://accounts.google.com/o/oauth2/auth"),
+        "token_uri": src.get("token_uri", "https://oauth2.googleapis.com/token"),
+        "redirect_uris": [redirect_uri],
+    }}
+    flow = Flow.from_client_config(client_config, scopes=GOOGLE_SCOPES)
+    flow.redirect_uri = redirect_uri
+    return flow
 
-@app.route('/healthz')
+
+def google_client_id():
+    c = cfg()["google_creds"]
+    return (c.get("web") or c.get("installed"))["client_id"]
+
+
+def verified_google_identity(credentials):
+    """Verify the OpenID id_token signature/audience; return (sub, email)."""
+    from google.auth.transport.requests import Request
+    from google.oauth2 import id_token
+    if not getattr(credentials, "id_token", None):
+        raise ApiError("Google did not return an identity token", 401, "OAUTH_NO_IDENTITY")
+    info = id_token.verify_oauth2_token(credentials.id_token, Request(), google_client_id())
+    return info["sub"], info.get("email")
+
+
+def drive_service(credentials):
+    from googleapiclient.discovery import build
+    return build("drive", "v3", credentials=credentials, cache_discovery=False)
+
+
+def drive_escape(s):
+    return s.replace("\\", "\\\\").replace("'", "\\'")
+
+
+def drive_upload_share1(service, username, share1_str):
+    from googleapiclient.http import MediaIoBaseUpload
+    media = MediaIoBaseUpload(io.BytesIO(share1_str.encode()), mimetype="text/plain")
+    service.files().create(body={"name": f"{username}_share1.txt"}, media_body=media, fields="id").execute()
+
+
+def drive_find_share1_candidates(service, username, limit=10):
+    from googleapiclient.http import MediaIoBaseDownload
+    q = f"name = '{drive_escape(username + '_share1.txt')}' and trashed = false"
+    files = service.files().list(q=q, spaces="drive", orderBy="modifiedTime desc",
+                                 pageSize=limit, fields="files(id, name, modifiedTime)").execute().get("files", [])
+    out = []
+    for f in files[:limit]:
+        fh = io.BytesIO()
+        dl = MediaIoBaseDownload(fh, service.files().get_media(fileId=f["id"]))
+        done = False
+        while not done:
+            _, done = dl.next_chunk()
+        content = fh.getvalue()[:256].decode("utf-8", "ignore").strip()
+        try:
+            parse_share(content, expected_x=1)
+            out.append(content)
+        except ValueError:
+            continue
+    return out
+
+
+def safe_login_hint(username):
+    return username if re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", username) else None
+
+
+# ---------------------------------------------------------------------------
+# Health
+# ---------------------------------------------------------------------------
+@app.route("/healthz")
 def healthz():
-    return 'OK', 200
+    return "OK", 200
 
-@app.route('/api/health', methods=['GET'])
+
+@app.route("/api/health", methods=["GET"])
 def health():
-    return jsonify({"status": "ok", "frontend": FRONTEND_URL, "backend": BACKEND_URL})
-
-@app.route('/assets/<path:filename>')
-def serve_assets(filename):
-    dist_assets = os.path.join(os.path.dirname(__file__), '..', 'frontend', 'dist', 'assets')
-    if not os.path.exists(dist_assets):
-        return jsonify({"status": "error", "message": "Assets directory missing"}), 500
-    return send_from_directory(dist_assets, filename)
-
-@app.route('/favicon.ico')
-def favicon():
-    dist_dir = os.path.join(os.path.dirname(__file__), '..', 'frontend', 'dist')
-    favicon_path = os.path.join(dist_dir, 'favicon.ico')
-    if os.path.exists(favicon_path):
-        return send_from_directory(dist_dir, 'favicon.ico')
-    return ('', 204)
-
-@app.route('/', defaults={'path': ''})
-@app.route('/<path:path>')
-def serve_frontend(path):
-    dist_dir   = os.path.join(os.path.dirname(__file__), '..', 'frontend', 'dist')
-    index_path = os.path.join(dist_dir, 'index.html')
-    if os.path.exists(index_path):
-        return send_from_directory(dist_dir, 'index.html')
-    return jsonify({"status": "backend_only", "message": "Backend running. Build frontend for full app."}), 200
+    ok = config_ok()
+    return jsonify({"status": "ok" if ok else "degraded", "config_ok": ok, "version": APP_VERSION}), (200 if ok else 503)
 
 
 # =============================================================================
-# REGISTRATION FLOW
+# REGISTRATION
 # =============================================================================
+def _expire_stale_pending():
+    """Best-effort: scrub new-format pending rows whose result was never collected.
+    Only touches rows written by this code (secret_enc not null); legacy rows are
+    left for the approved cleanup plan."""
+    try:
+        (db().table("pending_registrations")
+         .update({"secret_enc": None, "local_share": ""})
+         .not_.is_("secret_enc", "null")
+         .lt("created_at", time.time() - REGISTRATION_RESULT_TTL).execute())
+    except Exception:
+        log.warning("pending registration scrub failed", exc_info=True)
 
-@app.route('/api/register/init', methods=['POST'])
+
+@app.route("/api/register/init", methods=["POST"])
 def register_init():
-    """
-    STEP 1 — Registration.
-    Body: { username, password }
-    - Generate golden_key
-    - Shamir 2-of-3 split → share1, share2, share3
-    - Store share2 in Supabase (shares table)
-    - Encrypt share3 with password → local_share package
-    - Store pending reg in Supabase
-    - Return Google OAuth URL (for Drive upload of share1)
-    """
-    try:
-        data     = request.json or {}
-        username = data.get('username', '').strip()
-        password = data.get('password', '')
+    data = body()
+    username = field(data, "username", max_len=64)
+    password = field(data, "password", max_len=MAX_PASSWORD_LEN, strip=False)
+    nonce = field(data, "nonce", max_len=128)
+    check_nonce(nonce)
+    if not NEW_USERNAME_RE.fullmatch(username):
+        raise ApiError("Username must be 3-64 characters: letters, digits, . _ @ -", 400, "INVALID_USERNAME")
+    check_new_password(password)
+    limit_ip_and_user("register", username, 10, 5, 15 * 60)
 
-        if not username or not password:
-            return jsonify({"status": "error", "message": "Username and password required"}), 400
+    # Never overwrite or delete an existing vault.
+    if username_taken(username):
+        raise ApiError("That username is not available.", 409, "USERNAME_TAKEN")
 
-        print(f"[REGISTER INIT] Starting for user: {username}")
+    golden_key_int = random.SystemRandom().randint(1, PRIME - 1)
+    s1, s2, s3 = [f"{x}-{y}" for x, y in make_random_shares(golden_key_int, 2, 3)]
+    local_share_package = encrypt_share(s3, password)
 
-        # Generate Shamir shares
-        golden_key_int = random.SystemRandom().randint(0, PRIME - 1)
-        shares = make_random_shares(golden_key_int, 2, 3)
-        share1_str, share2_str, share3_str = [f"{s[0]}-{s[1]}" for s in shares]
+    reg_id = secrets.token_urlsafe(32)
+    flow = get_google_flow()
+    auth_url, _ = flow.authorization_url(
+        access_type="online", prompt="consent select_account",
+        state=reg_id, login_hint=safe_login_hint(username), include_granted_scopes="false")
 
-        # Store share2 in Supabase
-        supabase_retry(lambda: supabase.table("shares").delete().eq("username", username).execute())
-        supabase_retry(lambda: supabase.table("shares").insert(
-            {"username": username, "share_data": share2_str}
-        ).execute())
-
-        # Encrypt share3 with password
-        local_share_package = encrypt_share(share3_str, password)
-
-        # Store pending registration
-        reg_id = secrets.token_urlsafe(32)
-        supabase_retry(lambda: supabase.table("pending_registrations").insert({
-            "reg_id":      reg_id,
-            "username":    username,
-            "share1":      share1_str,
-            "local_share": local_share_package,
-            "golden_key":  str(golden_key_int),
-            "created_at":  time.time(),
-            "completed":   False,
-        }).execute())
-
-        # Generate Google OAuth URL
-        flow = get_google_flow()
-        auth_url, _ = flow.authorization_url(
-            access_type='offline', prompt='consent',
-            state=reg_id, login_hint=username, max_auth_age=0
-        )
-        code_verifier = getattr(flow, 'code_verifier', None)
-        if code_verifier:
-            supabase_retry(lambda: supabase.table("pending_registrations")
-                           .update({"code_verifier": code_verifier})
-                           .eq("reg_id", reg_id).execute())
-
-        print(f"[REGISTER INIT] reg_id={reg_id}, OAuth URL generated")
-        return jsonify({"status": "redirect", "auth_url": auth_url, "reg_id": reg_id})
-
-    except Exception as e:
-        traceback.print_exc()
-        return jsonify({"status": "error", "message": str(e)}), 500
+    db().table("pending_registrations").insert({
+        "reg_id": reg_id,
+        "username": username,
+        "share1": "",                 # legacy column: never store a plaintext share
+        "golden_key": "",             # legacy column: never store the golden key
+        "local_share": local_share_package,   # password-encrypted share3
+        "secret_enc": encrypt_at_rest({"s1": s1, "s2": s2, "k": str(golden_key_int)}),
+        "nonce_hash": sha256_hex(nonce),
+        "code_verifier": getattr(flow, "code_verifier", None),
+        "created_at": time.time(),
+        "completed": False,
+        "result_consumed": False,
+    }).execute()
+    _expire_stale_pending()
+    log.info("register init ok")
+    return jsonify({"status": "redirect", "auth_url": auth_url, "reg_id": reg_id})
 
 
-@app.route('/api/google/callback')
+@app.route("/api/google/callback")
 def google_callback():
-    """
-    STEP 2 — Google OAuth callback for registration.
-    - Exchange code → credentials
-    - Upload share1 to user's Google Drive
-    - Mark registration complete
-    - Redirect to /download-share
-    """
+    def fail(code):
+        return frontend_redirect("/auth-success", error=code)
+
+    if request.args.get("error"):
+        return fail("GOOGLE_DENIED")
+    state, code = request.args.get("state", ""), request.args.get("code", "")
+    if not state or not code or len(state) > 128:
+        return fail("MISSING_STATE")
     try:
-        code  = request.args.get('code')
-        state = request.args.get('state')   # reg_id
-        error = request.args.get('error')
-
-        if error:
-            return redirect(f"{FRONTEND_URL.rstrip('/')}/auth-success?error=Google+authentication+was+denied")
-
-        if not state:
-            return redirect(f"{FRONTEND_URL.rstrip('/')}/auth-success?error=Missing+registration+state")
-
-        # Fetch pending reg
-        resp = supabase_retry(lambda: supabase.table("pending_registrations")
-                              .select("*").eq("reg_id", state).execute())
+        resp = db().table("pending_registrations").select("*").eq("reg_id", state).execute()
         if not resp.data:
-            return redirect(f"{FRONTEND_URL.rstrip('/')}/auth-success?error=Registration+not+found+or+expired")
+            return fail("REGISTRATION_NOT_FOUND")
         reg = resp.data[0]
+        if reg.get("completed") or not reg.get("secret_enc"):
+            return fail("REGISTRATION_ALREADY_USED")
+        if time.time() - float(reg.get("created_at") or 0) > REGISTRATION_TTL:
+            return fail("REGISTRATION_EXPIRED")
+        username = reg["username"]
+        secret = decrypt_at_rest(reg["secret_enc"])
 
-        username    = reg['username']
-        share1_str  = reg['share1']
-        local_share = reg['local_share']
-        golden_key  = reg['golden_key']
-
-        if not local_share or not golden_key:
-            return redirect(f"{FRONTEND_URL.rstrip('/')}/auth-success?error=Missing+share+data")
-
-        # Exchange code → Google credentials
         flow = get_google_flow()
-        code_verifier = reg.get('code_verifier')
-        if code_verifier:
-            flow.fetch_token(code=code, code_verifier=code_verifier)
+        if reg.get("code_verifier"):
+            flow.fetch_token(code=code, code_verifier=reg["code_verifier"])
         else:
             flow.fetch_token(code=code)
         credentials = flow.credentials
+        google_sub, _email = verified_google_identity(credentials)
 
-        # Upload share1 to user's Drive
-        service = build('drive', 'v3', credentials=credentials)
-        file_metadata = {'name': f'{username}_share1.txt'}
-        media = MediaIoBaseUpload(io.BytesIO(share1_str.encode()), mimetype='text/plain')
-        service.files().create(body=file_metadata, media_body=media).execute()
-        print(f"[GOOGLE CALLBACK] share1 uploaded to {username}'s Drive")
+        if username_taken(username):          # raced with another registration
+            return fail("USERNAME_TAKEN")
 
-        # Mark completed
-        supabase_retry(lambda: supabase.table("pending_registrations")
-                       .update({"completed": True}).eq("reg_id", state).execute())
+        drive_upload_share1(drive_service(credentials), username, secret["s1"])
 
-        import urllib.parse
-        return redirect(
-            f"{FRONTEND_URL.rstrip('/')}/download-share"
-            f"?local_share={urllib.parse.quote(local_share)}"
-            f"&golden_key={urllib.parse.quote(golden_key)}"
-            f"&username={urllib.parse.quote(username)}"
-        )
-    except Exception as e:
-        traceback.print_exc()
-        msg = str(e)[:200].replace(' ', '+')
-        return redirect(f"{FRONTEND_URL.rstrip('/')}/auth-success?error={msg}")
-
-
-@app.route('/api/register/complete', methods=['POST'])
-def register_complete():
-    """Poll endpoint: frontend checks if registration is complete."""
-    try:
-        data   = request.json or {}
-        reg_id = data.get('reg_id')
-        if not reg_id:
-            return jsonify({"status": "error", "message": "reg_id required"}), 400
-
-        resp = supabase_retry(lambda: supabase.table("pending_registrations")
-                              .select("*").eq("reg_id", reg_id).execute())
-        if not resp.data:
-            return jsonify({"status": "error", "message": "Registration not found"}), 400
-        reg = resp.data[0]
-
-        if not reg.get('completed'):
-            if time.time() - reg.get('created_at', 0) > 600:
-                supabase_retry(lambda: supabase.table("pending_registrations")
-                               .delete().eq("reg_id", reg_id).execute())
-                return jsonify({"status": "error", "message": "Registration expired"}), 400
-            return jsonify({"status": "error", "message": "Google auth not completed yet"}), 400
-
-        return jsonify({
-            "status":      "success",
-            "local_share": reg['local_share'],
-            "golden_key":  reg['golden_key'],
-            "username":    reg['username'],
-        })
-    except Exception as e:
-        traceback.print_exc()
-        return jsonify({"status": "error", "message": str(e)}), 500
-
-
-# =============================================================================
-# TOTP SETUP
-# =============================================================================
-
-@app.route('/api/totp/setup', methods=['POST'])
-def totp_setup():
-    """
-    Generate a TOTP secret for a user and return the provisioning URI
-    (for QR code display).
-    Body: { username }
-    """
-    try:
-        data     = request.json or {}
-        username = data.get('username', '').strip()
-        if not username:
-            return jsonify({"status": "error", "message": "username required"}), 400
-
-        # Check if already set up
-        existing = get_totp_secret(username)
-        if existing:
-            # Return existing provisioning URI (idempotent)
-            totp = pyotp.TOTP(existing)
-            uri  = totp.provisioning_uri(name=username, issuer_name="ShamirVault")
-            return jsonify({"status": "success", "provisioning_uri": uri, "secret": existing})
-
-        # Generate new secret
-        secret = pyotp.random_base32()
-        supabase_retry(lambda: supabase.table("totp_secrets").insert(
-            {"username": username, "secret": secret, "created_at": time.time()}
-        ).execute())
-
-        totp = pyotp.TOTP(secret)
-        uri  = totp.provisioning_uri(name=username, issuer_name="ShamirVault")
-        print(f"[TOTP SETUP] Secret generated for {username}")
-        return jsonify({"status": "success", "provisioning_uri": uri, "secret": secret})
-
-    except Exception as e:
-        traceback.print_exc()
-        return jsonify({"status": "error", "message": str(e)}), 500
-
-
-@app.route('/api/totp/verify', methods=['POST'])
-def totp_verify_endpoint():
-    """
-    Verify a TOTP code (generic — used for both normal unlock and recovery).
-    Body: { username, code }
-    Returns: { status, valid }
-    """
-    try:
-        data     = request.json or {}
-        username = data.get('username', '').strip()
-        code     = data.get('code', '').strip()
-        if not username or not code:
-            return jsonify({"status": "error", "message": "username and code required"}), 400
-
-        ok, msg = verify_totp(username, code)
-        return jsonify({"status": "success", "valid": ok, "message": msg})
-
-    except Exception as e:
-        traceback.print_exc()
-        return jsonify({"status": "error", "message": str(e)}), 500
-
-
-# =============================================================================
-# NORMAL UNLOCK FLOW  (local share → TOTP → golden_key)
-# =============================================================================
-
-@app.route('/api/unlock/verify-share', methods=['POST'])
-def unlock_verify_share():
-    """
-    UNLOCK STEP 1 — Validate local share with password.
-    Body: { username, password, local_share }
-    Returns: { status, session_token }  — short-lived JWT
-    The frontend uses session_token in the next step after TOTP.
-    """
-    try:
-        data          = request.json or {}
-        username      = data.get('username', '').strip()
-        password      = data.get('password', '')
-        local_share_b = data.get('local_share', '')
-
-        if not all([username, password, local_share_b]):
-            return jsonify({"status": "error", "message": "username, password, and local_share required"}), 400
-
-        # (1) Decrypt local share (share3)
+        golden_int = int(secret["k"])
+        # vault_accounts.username is the primary key: this insert is the uniqueness lock.
+        db().table("vault_accounts").insert({
+            "username": username, "key_check": key_check_value(golden_int),
+            "google_sub": google_sub, "created_at": time.time(), "updated_at": time.time(),
+        }).execute()
         try:
-            share3_str = decrypt_local_share(local_share_b, password)
-            print(f"[UNLOCK VERIFY-SHARE] share3 decrypted for {username}")
+            db().table("shares").insert({"username": username, "share_data": secret["s2"]}).execute()
         except Exception:
-            return jsonify({"status": "error", "message": "Wrong password or corrupted local share"}), 401
-
-        # (2) Verify user exists (share2 in Supabase)
-        resp = supabase_retry(lambda: supabase.table("shares")
-                              .select("share_data")
-                              .eq("username", username)
-                              .not_.is_("share_data", "null")
-                              .execute())
-        if not resp.data:
-            return jsonify({"status": "error", "message": f"No vault found for '{username}'"}), 404
-
-        # (3) Issue short-lived session token
-        token = issue_session_token(username, share3_str)
-        return jsonify({
-            "status":        "success",
-            "message":       "Share verified. Please enter your TOTP code.",
-            "session_token": token,
-        })
-
-    except Exception as e:
-        traceback.print_exc()
-        return jsonify({"status": "error", "message": str(e)}), 500
-
-
-@app.route('/api/unlock/complete', methods=['POST'])
-def unlock_complete():
-    """
-    UNLOCK STEP 2 — Verify TOTP then reconstruct golden_key.
-    Body: { session_token, totp_code }
-    Returns: { status, golden_key }
-    """
-    try:
-        data         = request.json or {}
-        session_tok  = data.get('session_token', '')
-        totp_code    = data.get('totp_code', '').strip()
-
-        if not session_tok or not totp_code:
-            return jsonify({"status": "error", "message": "session_token and totp_code required"}), 400
-
-        # (1) Verify session token
-        try:
-            payload = verify_session_token(session_tok, purpose="share_verified")
-        except ValueError as ve:
-            return jsonify({"status": "error", "message": str(ve)}), 401
-
-        username  = payload['username']
-        share3_str = payload['share3']
-
-        # (2) Verify TOTP
-        ok, msg = verify_totp(username, totp_code)
-        if not ok:
-            return jsonify({"status": "error", "message": msg}), 401
-
-        # (3) Fetch share2 from Supabase
-        resp = supabase_retry(lambda: supabase.table("shares")
-                              .select("share_data")
-                              .eq("username", username)
-                              .not_.is_("share_data", "null")
-                              .execute())
-        if not resp.data:
-            return jsonify({"status": "error", "message": f"No vault found for '{username}'"}), 404
-        share2_str = resp.data[0]['share_data']
-
-        # (4) Reconstruct golden_key: share2 + share3 (any 2 of 3 suffices)
-        s2 = tuple(int(x) for x in share2_str.split('-'))
-        s3 = tuple(int(x) for x in share3_str.split('-'))
-        recovered_int = recover_secret([s2, s3])
-
-        print(f"[UNLOCK COMPLETE] Vault unlocked for {username}")
-        return jsonify({"status": "success", "golden_key": str(recovered_int), "username": username})
-
-    except Exception as e:
-        traceback.print_exc()
-        return jsonify({"status": "error", "message": str(e)}), 500
-
-
-# ---------------------------------------------------------------------------
-# Legacy /api/login (kept for backward compatibility)
-# ---------------------------------------------------------------------------
-@app.route('/api/login', methods=['POST'])
-def login():
-    """Legacy unlock. Calls verify-share logic inline (no TOTP)."""
-    try:
-        data          = request.json or {}
-        password      = data.get('password')
-        username      = data.get('username')
-        local_share_b = data.get('local_share')
-
-        if not local_share_b:
-            return jsonify({"status": "error", "message": "No local share provided"}), 400
-
-        try:
-            share3_str = decrypt_local_share(local_share_b, password)
-        except Exception:
-            return jsonify({"status": "error", "message": "Wrong password or corrupted local share"}), 401
-
-        resp = supabase_retry(lambda: supabase.table("shares")
-                              .select("share_data")
-                              .eq("username", username)
-                              .not_.is_("share_data", "null")
-                              .execute())
-        if not resp.data:
-            return jsonify({"status": "error", "message": f"No vault found for '{username}'"}), 404
-
-        share2_str    = resp.data[0]['share_data']
-        s2 = tuple(int(x) for x in share2_str.split('-'))
-        s3 = tuple(int(x) for x in share3_str.split('-'))
-        recovered_int = recover_secret([s2, s3])
-
-        return jsonify({"status": "success", "golden_key": str(recovered_int)})
-
-    except Exception as e:
-        traceback.print_exc()
-        return jsonify({"status": "error", "message": f"Login failed: {str(e)}"}), 401
-
-
-# =============================================================================
-# RECOVERY FLOW  ("No local share?" → Google OAuth → TOTP → ephemeral share → rotate)
-# =============================================================================
-
-@app.route('/api/recovery/init', methods=['POST'])
-def recovery_init():
-    """
-    RECOVERY STEP 1 — Initiate Google OAuth to verify identity.
-    Body: { username }
-    Returns: { status, auth_url }
-    """
-    try:
-        data     = request.json or {}
-        username = data.get('username', '').strip()
-        if not username:
-            return jsonify({"status": "error", "message": "username required"}), 400
-
-        # Verify user exists in Supabase before starting recovery
-        resp = supabase_retry(lambda: supabase.table("shares")
-                              .select("share_data")
-                              .eq("username", username)
-                              .not_.is_("share_data", "null")
-                              .execute())
-        if not resp.data:
-            return jsonify({"status": "error", "message": f"No vault found for '{username}'"}), 404
-
-        # Store recovery session
-        recovery_id = secrets.token_urlsafe(32)
-        supabase_retry(lambda: supabase.table("recovery_sessions").insert({
-            "recovery_id": recovery_id,
-            "username":    username,
-            "created_at":  time.time(),
-            "oauth_done":  False,
-            "totp_done":   False,
-        }).execute())
-
-        # Generate OAuth URL using recovery redirect URI
-        flow = get_google_flow(recovery=True)
-        auth_url, _ = flow.authorization_url(
-            access_type='offline', prompt='consent',
-            state=recovery_id, login_hint=username, max_auth_age=0
-        )
-        code_verifier = getattr(flow, 'code_verifier', None)
-        if code_verifier:
-            supabase_retry(lambda: supabase.table("recovery_sessions")
-                           .update({"code_verifier": code_verifier})
-                           .eq("recovery_id", recovery_id).execute())
-
-        print(f"[RECOVERY INIT] OAuth started for {username}, recovery_id={recovery_id}")
-        return jsonify({"status": "redirect", "auth_url": auth_url, "recovery_id": recovery_id})
-
-    except Exception as e:
-        traceback.print_exc()
-        return jsonify({"status": "error", "message": str(e)}), 500
-
-
-@app.route('/api/recovery/callback')
-def recovery_callback():
-    """
-    RECOVERY STEP 2 — Google OAuth callback for recovery.
-    Marks oauth_done=True, redirects frontend to TOTP step.
-    """
-    try:
-        code        = request.args.get('code')
-        recovery_id = request.args.get('state')
-        error       = request.args.get('error')
-
-        if error:
-            return redirect(f"{FRONTEND_URL.rstrip('/')}/unlock?recovery_error=Google+OAuth+denied")
-        if not recovery_id:
-            return redirect(f"{FRONTEND_URL.rstrip('/')}/unlock?recovery_error=Missing+state")
-
-        # Fetch session
-        resp = supabase_retry(lambda: supabase.table("recovery_sessions")
-                              .select("*").eq("recovery_id", recovery_id).execute())
-        if not resp.data:
-            return redirect(f"{FRONTEND_URL.rstrip('/')}/unlock?recovery_error=Session+not+found")
-        session = resp.data[0]
-
-        # Exchange code (validates identity)
-        flow = get_google_flow(recovery=True)
-        cv   = session.get('code_verifier')
-        if cv:
-            flow.fetch_token(code=code, code_verifier=cv)
-        else:
-            flow.fetch_token(code=code)
-
-        # ─── New: Fetch Share1 from Drive ───
-        credentials = flow.credentials
-        drive_service = build('drive', 'v3', credentials=credentials)
-        
-        username = session['username']
-        file_name = f"{username}_share1.txt"
-        
-        # Search for file
-        query = f"name = '{file_name}' and trashed = false"
-        results = drive_service.files().list(q=query, spaces='drive', fields='files(id, name)').execute()
-        files = results.get('files', [])
-        
-        share1_content = None
-        if files:
-            file_id = files[0]['id']
-            request_file = drive_service.files().get_media(fileId=file_id)
-            fh = io.BytesIO()
-            downloader = MediaIoBaseDownload(fh, request_file)
-            done = False
-            while not done:
-                _, done = downloader.next_chunk()
-            share1_content = fh.getvalue().decode('utf-8').strip()
-        
-        if not share1_content:
-            print(f"[RECOVERY CALLBACK] Share1 file NOT found for {username}")
-            return redirect(f"{FRONTEND_URL.rstrip('/')}/unlock?recovery_error=Share1+file+not+found+in+your+Google+Drive")
-
-        # Mark OAuth done + store share1_temp
-        supabase_retry(lambda: supabase.table("recovery_sessions")
-                       .update({
-                           "oauth_done": True,
-                           "share1_temp": share1_content
-                       }).eq("recovery_id", recovery_id).execute())
-
-        print(f"[RECOVERY CALLBACK] OAuth verified + Share1 fetched for {username}")
-
-        import urllib.parse
-        return redirect(
-            f"{FRONTEND_URL.rstrip('/')}/"
-            f"?recovery_totp=1"
-            f"&recovery_id={urllib.parse.quote(recovery_id)}"
-            f"&username={urllib.parse.quote(username)}"
-        )
-    except Exception as e:
-        traceback.print_exc()
-        msg = str(e)[:200].replace(' ', '+')
-        return redirect(f"{FRONTEND_URL.rstrip('/')}/unlock?recovery_error={msg}")
-
-
-@app.route('/api/recovery/complete', methods=['POST'])
-def recovery_complete():
-    """
-    RECOVERY STEP 3 — Verify TOTP, reconstruct with ephemeral share,
-    then rotate all 3 shares.
-    Body: { recovery_id, totp_code, new_password }
-    Returns: { status, golden_key, new_local_share }
-    The frontend must:
-      - Save new_local_share as local_share.enc (prompt download)
-      - The old share1 on Drive and share2 in Supabase are rotated server-side
-    """
-    try:
-        data        = request.json or {}
-        recovery_id = data.get('recovery_id', '').strip()
-        totp_code   = data.get('totp_code', '').strip()
-        new_password = data.get('new_password', '')   # used to encrypt the new share3
-
-        if not all([recovery_id, totp_code]):
-            return jsonify({"status": "error", "message": "recovery_id and totp_code required"}), 400
-
-        # Fetch session
-        resp = supabase_retry(lambda: supabase.table("recovery_sessions")
-                              .select("*").eq("recovery_id", recovery_id).execute())
-        if not resp.data:
-            return jsonify({"status": "error", "message": "Recovery session not found"}), 404
-        session = resp.data[0]
-
-        if not session.get('oauth_done'):
-            return jsonify({"status": "error", "message": "Google OAuth not completed"}), 401
-
-        # Check TTL (15 min for recovery)
-        if time.time() - session.get('created_at', 0) > 900:
-            supabase_retry(lambda: supabase.table("recovery_sessions")
-                           .delete().eq("recovery_id", recovery_id).execute())
-            return jsonify({"status": "error", "message": "Recovery session expired"}), 401
-
-        username = session['username']
-
-        # Verify TOTP
-        ok, msg = verify_totp(username, totp_code)
-        if not ok:
-            return jsonify({"status": "error", "message": msg}), 401
-
-        # Fetch share1 from Drive (we stored just share2 in Supabase and share1 in Drive during registration)
-        # During recovery we use share2 (Supabase) + generate an ephemeral share3 temporarily
-        # using the fact that Shamir allows any 2-of-3, so we fetch share2 and try to get share1 from Drive.
-        # If Drive is unavailable, we still need 2 shares. Here we use share2 (Supabase) only,
-        # but we need a second share. The ephemeral approach: we DON'T have share3 (that's the lost one).
-        # So we need share1 (Drive) + share2 (Supabase). We mark that Drive OAuth just succeed so we have
-        # their Drive access from the OAuth just done.
-
-        # Re-exchange OAuth to get Drive access
-        # We'll use the oauth_token stored in session if available, otherwise we can't access Drive.
-        # For simplicity in this implementation, we use share2 + share1 from Drive via the OAuth session.
-        # However, since we only store the code_verifier (not the token), we must handle this carefully.
-        # 
-        # ARCHITECTURE NOTE: In production, store encrypted access_token in recovery_sessions during callback.
-        # For this implementation we'll use a 2-share approach: share2 (Supabase, always available).
-        # We generate an EPHEMERAL temp share that when combined with share2 reconstructs the secret,
-        # by fetching share1 from the user's registered Drive (we need to re-auth for this).
-        # 
-        # Since we cannot re-use the Drive credentials here without the token, we adopt the following:
-        # We generate an ephemeral random point on the polynomial such that
-        # share2 + ephemeral_share reconstructs the secret from any stored golden_key backup.
-        # 
-        # Most secure approach: During recovery callback, we fetch share1 from Drive and store it
-        # encrypted in the session. That's what we'll simulate here.
-
-        # Fetch share2 from Supabase
-        s2_resp = supabase_retry(lambda: supabase.table("shares")
-                                .select("share_data")
-                                .eq("username", username)
-                                .not_.is_("share_data", "null")
-                                .execute())
-        if not s2_resp.data:
-            return jsonify({"status": "error", "message": "Share2 not found in database"}), 404
-        share2_str = s2_resp.data[0]['share_data']
-
-        # Check if share1 was fetched during callback (stored in session)
-        share1_str = session.get('share1_temp')  # set during callback if Drive available
-        if share1_str:
-            # Reconstruct from share1 + share2
-            s1 = tuple(int(x) for x in share1_str.split('-'))
-            s2 = tuple(int(x) for x in share2_str.split('-'))
-            golden_key_int = recover_secret([s1, s2])
-        else:
-            # Fallback: We can't reconstruct without 2 shares.
-            # This scenario requires admin intervention in production.
-            # For demo/dev: return an error.
-            return jsonify({
-                "status": "error",
-                "message": "Could not retrieve share1 from Google Drive. "
-                           "Please ensure you authenticated with the same Google account "
-                           "used to create the vault. Contact support if the issue persists."
-            }), 500
-
-        # ── SHARE ROTATION ──
-        if not new_password:
-            new_password = data.get('password', '')  # allow 'password' field as alias
-        if not new_password:
-            return jsonify({"status": "error", "message": "new_password required for share rotation"}), 400
-
-        # Generate NEW set of 3 shares from the same golden_key
-        new_shares = make_random_shares(golden_key_int, 2, 3)
-        new_s1_str, new_s2_str, new_s3_str = [f"{s[0]}-{s[1]}" for s in new_shares]
-
-        # Update share2 in Supabase
-        supabase_retry(lambda: supabase.table("shares")
-                       .update({"share_data": new_s2_str})
-                       .eq("username", username)
-                       .not_.is_("share_data", "null")
-                       .execute())
-
-        # Encrypt new share3 for local download
-        new_local_share = encrypt_share(new_s3_str, new_password)
-
-        # Clean up recovery session
-        supabase_retry(lambda: supabase.table("recovery_sessions")
-                       .update({"totp_done": True, "completed": True})
-                       .eq("recovery_id", recovery_id).execute())
-
-        # Note: new share1 must be re-uploaded to Drive — frontend should prompt this
-        # or a separate endpoint can handle it. We return new_share1 for the frontend.
-        print(f"[RECOVERY COMPLETE] Vault recovered + shares rotated for {username}")
-        return jsonify({
-            "status":          "success",
-            "golden_key":      str(golden_key_int),
-            "username":        username,
-            "new_local_share": new_local_share,
-            "new_share1":      new_s1_str,  # frontend should upload this to Drive
-            "message":         "Recovery successful. Shares have been rotated. Download your new local share.",
-        })
-
-    except Exception as e:
-        traceback.print_exc()
-        return jsonify({"status": "error", "message": str(e)}), 500
-
-
-@app.route('/api/recovery/upload-new-share1', methods=['POST'])
-def recovery_upload_new_share1():
-    """
-    After recovery, upload the new share1 to user's Drive.
-    Body: { username, new_share1, access_token }
-    (access_token obtained from the OAuth re-flow on client side)
-    """
-    try:
-        data         = request.json or {}
-        username     = data.get('username', '')
-        new_share1   = data.get('new_share1', '')
-        access_token = data.get('access_token', '')
-
-        if not all([username, new_share1, access_token]):
-            return jsonify({"status": "error", "message": "username, new_share1, and access_token required"}), 400
-
-        credentials = Credentials(token=access_token)
-        service     = build('drive', 'v3', credentials=credentials)
-        file_metadata = {'name': f'{username}_share1.txt'}
-        media = MediaIoBaseUpload(io.BytesIO(new_share1.encode()), mimetype='text/plain')
-        service.files().create(body=file_metadata, media_body=media).execute()
-
-        print(f"[RECOVERY] New share1 uploaded to Drive for {username}")
-        return jsonify({"status": "success", "message": "New share1 uploaded to Drive"})
-
-    except Exception as e:
-        traceback.print_exc()
-        return jsonify({"status": "error", "message": str(e)}), 500
-
-
-# =============================================================================
-# VAULT OPERATIONS
-# =============================================================================
-
-@app.route('/api/add_password', methods=['POST'])
-def add_password():
-    try:
-        data    = request.json or {}
-        username   = data.get('username')
-        golden_key = data.get('golden_key')
-        s_name     = data.get('service_name')
-        s_user     = data.get('service_username')
-        s_pass     = data.get('password_to_save')
-
-        if not all([username, golden_key, s_name, s_pass]):
-            return jsonify({"status": "error", "message": "Missing required fields"}), 400
-
-        f = Fernet(golden_int_to_fernet(int(golden_key)))
-        encrypted_pass = f.encrypt(s_pass.encode()).decode()
-
-        supabase_retry(lambda: supabase.table("shares").insert({
-            "username":           username,
-            "service_name":       s_name,
-            "service_username":   s_user,
-            "encrypted_password": encrypted_pass,
-        }).execute())
-
-        return jsonify({"status": "success", "message": "Password stored!"})
-
-    except Exception as e:
-        traceback.print_exc()
-        return jsonify({"status": "error", "message": str(e)}), 500
-
-
-@app.route('/api/get_passwords', methods=['POST'])
-def get_passwords():
-    try:
-        data       = request.json or {}
-        username   = data.get('username')
-        golden_key = data.get('golden_key')
-
-        if not username or not golden_key:
-            return jsonify({"status": "error", "message": "username and golden_key required"}), 400
-
-        f = Fernet(golden_int_to_fernet(int(golden_key)))
-        resp = supabase_retry(lambda: supabase.table("shares")
-                              .select("*").eq("username", username)
-                              .not_.is_("encrypted_password", "null").execute())
-
-        result = []
-        for row in resp.data:
-            try:
-                dec = f.decrypt(row['encrypted_password'].encode()).decode()
-                result.append({"service": row['service_name'], "username": row.get('service_username', ''), "password": dec})
-            except Exception:
-                continue
-
-        return jsonify({"status": "success", "passwords": result})
-
-    except Exception as e:
-        traceback.print_exc()
-        return jsonify({"status": "error", "message": str(e)}), 500
-
-
-# =============================================================================
-# MISC / DEBUG
-# =============================================================================
-
-@app.route('/api/check_credentials', methods=['POST'])
-def check_credentials():
-    """Check if a username exists (for UX pre-validation)."""
-    try:
-        data     = request.json or {}
-        username = data.get('username')
-        if not username:
-            return jsonify({"status": "error", "message": "username required"}), 400
-
-        resp = supabase_retry(lambda: supabase.table("shares")
-                              .select("share_data").eq("username", username)
-                              .not_.is_("share_data", "null").execute())
-        if resp.data:
-            return jsonify({"status": "success", "message": "User exists"})
-        return jsonify({"status": "error", "message": f"No vault for '{username}'"}), 404
-
-    except Exception as e:
-        traceback.print_exc()
-        return jsonify({"status": "error", "message": str(e)}), 500
-
-
-@app.route('/api/debug_google_creds', methods=['GET'])
-def debug_google_creds():
-    creds_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'credentials.json')
-    file_exists = os.path.exists(creds_path)
-    env_json    = os.environ.get('GOOGLE_CREDENTIALS_JSON')
-    env_set     = bool(env_json)
-
-    def mask(s):
-        if not s or len(s) < 12: return '***masked***'
-        return s[:6] + '...' + s[-6:]
-
-    masked_client_id = None
-    try:
-        src = None
-        if file_exists:
-            with open(creds_path) as f: src = json.load(f)
-        elif env_set:
-            src = json.loads(env_json)
-        if src:
-            cid = (src.get('web') or src.get('installed') or {}).get('client_id')
-            masked_client_id = mask(cid)
-    except Exception as e:
-        return jsonify({"status": "error", "message": str(e)}), 500
-
+            db().table("vault_accounts").delete().eq("username", username).execute()
+            raise
+
+        db().table("pending_registrations").update({"completed": True}).eq("reg_id", state).execute()
+        log.info("registration completed")
+        return frontend_redirect("/download-share", reg_status="ok")
+    except ApiError as e:
+        return fail(e.code)
+    except Exception:
+        log.exception("registration callback failed")
+        return fail("REGISTRATION_FAILED")
+
+
+@app.route("/api/register/result", methods=["POST"])
+def register_result():
+    """One-time hand-off of the registration result to the browser that started it."""
+    data = body()
+    reg_id = field(data, "reg_id", max_len=128)
+    nonce = field(data, "nonce", max_len=128)
+    check_nonce(nonce)
+    rate_limit("register_result:ip", client_ip(), 30, 15 * 60)
+
+    resp = db().table("pending_registrations").select("*").eq("reg_id", reg_id).execute()
+    reg = resp.data[0] if resp.data else None
+    if (not reg or not reg.get("nonce_hash")
+            or not hmac.compare_digest(reg["nonce_hash"], sha256_hex(nonce))):
+        raise ApiError("Registration result not available.", 404, "RESULT_NOT_FOUND")
+    if not reg.get("completed"):
+        raise ApiError("Google sign-in not completed yet.", 409, "NOT_COMPLETED")
+    if reg.get("result_consumed") or not reg.get("secret_enc"):
+        raise ApiError("Registration result was already collected.", 410, "RESULT_CONSUMED")
+    if time.time() - float(reg.get("created_at") or 0) > REGISTRATION_RESULT_TTL:
+        raise ApiError("Registration result expired.", 410, "RESULT_EXPIRED")
+
+    claimed = (db().table("pending_registrations")
+               .update({"result_consumed": True})
+               .eq("reg_id", reg_id).eq("result_consumed", False).execute())
+    if not claimed.data:
+        raise ApiError("Registration result was already collected.", 410, "RESULT_CONSUMED")
+
+    secret = decrypt_at_rest(reg["secret_enc"])
+    local_share = reg["local_share"]
+    db().table("pending_registrations").update(
+        {"secret_enc": None, "local_share": ""}).eq("reg_id", reg_id).execute()
     return jsonify({
-        "status": "ok",
-        "credentials_json_on_disk": file_exists,
-        "google_credentials_env_set": env_set,
-        "masked_client_id": masked_client_id,
+        "status": "success",
+        "username": reg["username"],
+        "local_share": local_share,
+        "vault_token": issue_vault_token(reg["username"], int(secret["k"])),
+        "expires_in": VAULT_SESSION_TTL,
     })
 
 
-@app.route('/api/test-callback')
-def test_callback():
-    return "Callback reached!", 200
+# =============================================================================
+# TOTP SETUP  (requires the share-verified session: password + local share)
+# =============================================================================
+@app.route("/api/totp/setup", methods=["POST"])
+def totp_setup():
+    data = body()
+    session = open_token(field(data, "session_token", max_len=MAX_SECRET_LEN), "share_verified")
+    username = session["u"]
+    rate_limit("totp_setup:user", username.lower(), 5, 15 * 60)
+
+    row = _totp_row(username)
+    if row and row.get("confirmed") is True:
+        raise ApiError("An authenticator is already enrolled for this vault.", 409, "TOTP_ALREADY_ENROLLED")
+
+    # No row, an unconfirmed enrolment, or a legacy row (confirmed IS NULL — legacy
+    # secrets were readable by anyone and must be treated as compromised): issue a
+    # fresh secret. Only the holder of password + local share reaches this point.
+    secret = pyotp.random_base32()
+    stored = TOTP_ENC_PREFIX + _data_fernet().encrypt(secret.encode()).decode()
+    values = {"secret": stored, "confirmed": False, "last_used_step": None, "created_at": time.time()}
+    if row:
+        db().table("totp_secrets").update(values).eq("username", username).execute()
+    else:
+        db().table("totp_secrets").insert({"username": username, **values}).execute()
+    uri = pyotp.TOTP(secret).provisioning_uri(name=username, issuer_name="ShamirVault")
+    return jsonify({"status": "success", "provisioning_uri": uri, "secret": secret})
 
 
 # =============================================================================
-# Login/OAuth relay (kept for drive-access during unlock if needed)
+# NORMAL UNLOCK  (local share + password → TOTP → vault token)
 # =============================================================================
+UNLOCK_FAILED = "Unlock failed. Check your username, password and share file."
 
-@app.route('/api/login/google')
-def login_google():
+
+@app.route("/api/unlock/verify-share", methods=["POST"])
+def unlock_verify_share():
+    data = body()
+    username = existing_username(data)
+    password = field(data, "password", max_len=MAX_PASSWORD_LEN, strip=False)
+    local_share = field(data, "local_share", max_len=MAX_SECRET_LEN)
+    limit_ip_and_user("unlock_share", username, 30, 10, 15 * 60)
+
     try:
-        flow     = get_google_flow()
-        auth_url, _ = flow.authorization_url(access_type='offline', prompt='consent', max_auth_age=0)
-        return jsonify({"status": "redirect", "auth_url": auth_url})
-    except Exception as e:
-        traceback.print_exc()
-        return jsonify({"status": "error", "message": str(e)}), 500
+        share3 = decrypt_local_share(local_share, password)
+        parse_share(share3, expected_x=3)
+    except Exception:
+        raise ApiError(UNLOCK_FAILED, 401, "UNLOCK_FAILED")
+    if not get_share2(username):
+        raise ApiError(UNLOCK_FAILED, 401, "UNLOCK_FAILED")
+
+    row = _totp_row(username)
+    return jsonify({
+        "status": "success",
+        "message": "Share verified. Enter your authenticator code.",
+        "session_token": seal_token("share_verified", SHARE_SESSION_TTL, u=username, s3=share3),
+        "totp_enrolled": bool(row and row.get("confirmed") is not False),
+        "totp_legacy": bool(row and row.get("confirmed") is None),
+    })
 
 
-@app.route('/api/login/google/callback')
-def login_google_callback():
+@app.route("/api/unlock/complete", methods=["POST"])
+def unlock_complete():
+    data = body()
+    session = open_token(field(data, "session_token", max_len=MAX_SECRET_LEN), "share_verified")
+    totp_code = field(data, "totp_code", max_len=16)
+    username = session["u"]
+    limit_ip_and_user("unlock_totp", username, 30, 5, 5 * 60)
+
+    ok, msg = verify_totp(username, totp_code)
+    if not ok:
+        raise ApiError(msg, 401, "TOTP_INVALID")
+
+    share2 = get_share2(username)
+    if not share2:
+        raise ApiError(UNLOCK_FAILED, 401, "UNLOCK_FAILED")
+    golden_int = recover_secret([parse_share(share2), parse_share(session["s3"], 3)])
+
+    status = assess_key(username, golden_int)
+    if status == "mismatch":
+        raise ApiError(KEY_MISMATCH_MSG, 409, "KEY_MISMATCH")
+    if status == "verified":
+        pin_key_check(username, golden_int)
+    log.info("unlock completed key_status=%s", status)
+    return jsonify({"status": "success", "username": username, "key_status": status,
+                    "vault_token": issue_vault_token(username, golden_int),
+                    "expires_in": VAULT_SESSION_TTL})
+
+
+# =============================================================================
+# RECOVERY  (Google OAuth → TOTP → re-issue share3 under a user-chosen password)
+#
+#   This is share RECONSTRUCTION, not key revocation: the golden key, share1 and
+#   share2 are unchanged, so the old local file keeps working and recovery can be
+#   repeated. See SECURITY.md §Recovery vs revocation.
+# =============================================================================
+@app.route("/api/recovery/init", methods=["POST"])
+def recovery_init():
+    data = body()
+    username = existing_username(data)
+    nonce = field(data, "nonce", max_len=128)
+    check_nonce(nonce)
+    limit_ip_and_user("recovery_init", username, 10, 5, 15 * 60)
+
+    # Deliberately no "user exists" check here (no username enumeration); an
+    # unknown user fails later, after Google sign-in.
+    recovery_id = secrets.token_urlsafe(32)
+    flow = get_google_flow(recovery=True)
+    auth_url, _ = flow.authorization_url(
+        access_type="online", prompt="consent select_account",
+        state=recovery_id, login_hint=safe_login_hint(username), include_granted_scopes="false")
+    db().table("recovery_sessions").insert({
+        "recovery_id": recovery_id, "username": username, "created_at": time.time(),
+        "oauth_done": False, "totp_done": False, "completed": False,
+        "code_verifier": getattr(flow, "code_verifier", None),
+        "nonce_hash": sha256_hex(nonce), "attempts": 0,
+    }).execute()
+    return jsonify({"status": "redirect", "auth_url": auth_url, "recovery_id": recovery_id})
+
+
+@app.route("/api/recovery/callback")
+def recovery_callback():
+    def fail(code):
+        return frontend_redirect("/", recovery_error=code)
+
+    if request.args.get("error"):
+        return fail("GOOGLE_DENIED")
+    recovery_id, code = request.args.get("state", ""), request.args.get("code", "")
+    if not recovery_id or not code or len(recovery_id) > 128:
+        return fail("MISSING_STATE")
     try:
-        code  = request.args.get('code')
-        error = request.args.get('error')
-        if error:
-            return jsonify({"status": "error", "message": "Google auth denied"}), 400
-        flow = get_google_flow()
-        flow.fetch_token(code=code)
+        resp = db().table("recovery_sessions").select("*").eq("recovery_id", recovery_id).execute()
+        if not resp.data:
+            return fail("SESSION_NOT_FOUND")
+        sess = resp.data[0]
+        if sess.get("completed") or sess.get("oauth_done"):
+            return fail("SESSION_ALREADY_USED")
+        if time.time() - float(sess.get("created_at") or 0) > RECOVERY_TTL:
+            return fail("SESSION_EXPIRED")
+        username = sess["username"]
+
+        flow = get_google_flow(recovery=True)
+        if sess.get("code_verifier"):
+            flow.fetch_token(code=code, code_verifier=sess["code_verifier"])
+        else:
+            flow.fetch_token(code=code)
         credentials = flow.credentials
-        mfa_enabled = False
-        if credentials.id_token:
-            decoded = pyjwt.decode(credentials.id_token, options={"verify_signature": False})
-            amr = decoded.get('amr', [])
-            mfa_enabled = any(m in amr for m in ['mfa', 'otp', 'sms'])
-        return jsonify({"status": "success", "mfa_enabled": mfa_enabled})
-    except Exception as e:
-        traceback.print_exc()
-        return jsonify({"status": "error", "message": str(e)}), 500
+        google_sub, _email = verified_google_identity(credentials)
+
+        acct = get_account(username)
+        if acct and acct.get("google_sub") and not hmac.compare_digest(acct["google_sub"], google_sub):
+            log.warning("recovery: google account mismatch")
+            return fail("GOOGLE_ACCOUNT_MISMATCH")
+
+        candidates = drive_find_share1_candidates(drive_service(credentials), username)
+        if not candidates:
+            return fail("SHARE1_NOT_FOUND")
+
+        db().table("recovery_sessions").update({
+            "oauth_done": True,
+            "share1_enc": encrypt_at_rest({"c": candidates, "sub": google_sub}),
+        }).eq("recovery_id", recovery_id).execute()
+        return frontend_redirect("/", recovery_totp="1", recovery_id=recovery_id)
+    except ApiError as e:
+        return fail(e.code)
+    except Exception:
+        log.exception("recovery callback failed")
+        return fail("RECOVERY_FAILED")
+
+
+@app.route("/api/recovery/complete", methods=["POST"])
+def recovery_complete():
+    data = body()
+    recovery_id = field(data, "recovery_id", max_len=128)
+    nonce = field(data, "nonce", max_len=128)
+    totp_code = field(data, "totp_code", max_len=16)
+    new_password = field(data, "new_password", max_len=MAX_PASSWORD_LEN, strip=False)
+    check_nonce(nonce)
+    check_new_password(new_password)
+    rate_limit("recovery_complete:ip", client_ip(), 20, 15 * 60)
+
+    resp = db().table("recovery_sessions").select("*").eq("recovery_id", recovery_id).execute()
+    sess = resp.data[0] if resp.data else None
+    if (not sess or not sess.get("nonce_hash")
+            or not hmac.compare_digest(sess["nonce_hash"], sha256_hex(nonce))):
+        raise ApiError("Recovery session not found.", 404, "SESSION_NOT_FOUND")
+    if sess.get("completed"):
+        raise ApiError("Recovery session already used. Start again.", 410, "SESSION_USED")
+    if time.time() - float(sess.get("created_at") or 0) > RECOVERY_TTL:
+        raise ApiError("Recovery session expired. Start again.", 410, "SESSION_EXPIRED")
+    if not sess.get("oauth_done") or not sess.get("share1_enc"):
+        raise ApiError("Google sign-in not completed.", 401, "OAUTH_INCOMPLETE")
+    attempts = int(sess.get("attempts") or 0) + 1
+    db().table("recovery_sessions").update({"attempts": attempts}).eq("recovery_id", recovery_id).execute()
+    if attempts > RECOVERY_MAX_ATTEMPTS:
+        db().table("recovery_sessions").update({"completed": True, "share1_enc": None}) \
+            .eq("recovery_id", recovery_id).execute()
+        raise ApiError("Too many attempts. Start recovery again.", 429, "TOO_MANY_ATTEMPTS")
+
+    username = sess["username"]
+    rate_limit("recovery_complete:user", username.lower(), 10, 15 * 60)
+    ok, msg = verify_totp(username, totp_code)
+    if not ok:
+        raise ApiError(msg, 401, "TOTP_INVALID")
+
+    share2 = get_share2(username)
+    if not share2:
+        raise ApiError("Recovery failed for this account.", 404, "ACCOUNT_NOT_FOUND")
+    s2 = parse_share(share2)
+    blob = decrypt_at_rest(sess["share1_enc"])
+
+    rows = vault_rows(username)
+    chosen, chosen_status, saw_mismatch = None, None, False
+    for cand in blob["c"]:                      # newest Drive file first
+        s1 = parse_share(cand, expected_x=1)
+        if s1[0] == s2[0]:
+            continue
+        g = recover_secret([s1, s2])
+        st = assess_key(username, g, rows)
+        if st == "verified":
+            chosen, chosen_status = (s1, g), st
+            break
+        if st == "empty" and chosen is None:
+            chosen, chosen_status = (s1, g), st
+        if st == "mismatch":
+            saw_mismatch = True
+    if chosen is None:
+        db().table("recovery_sessions").update({"completed": True, "share1_enc": None}) \
+            .eq("recovery_id", recovery_id).execute()
+        if saw_mismatch:
+            raise ApiError(KEY_MISMATCH_MSG, 409, "KEY_MISMATCH")
+        raise ApiError("Recovery failed for this account.", 422, "NO_VALID_SHARE")
+
+    s1, golden_int = chosen
+    share3 = share_at([s1, s2], 3)
+    new_local_share = encrypt_share(f"{share3[0]}-{share3[1]}", new_password)
+    if chosen_status == "verified":
+        pin_key_check(username, golden_int, google_sub=blob.get("sub"))
+
+    db().table("recovery_sessions").update({"totp_done": True, "completed": True, "share1_enc": None}) \
+        .eq("recovery_id", recovery_id).execute()
+    log.info("recovery completed key_status=%s", chosen_status)
+    return jsonify({
+        "status": "success",
+        "username": username,
+        "key_status": chosen_status,
+        "new_local_share": new_local_share,
+        "vault_token": issue_vault_token(username, golden_int),
+        "expires_in": VAULT_SESSION_TTL,
+        "message": "Recovery successful. Download your new local share; it uses the password you just chose.",
+    })
 
 
 # =============================================================================
-# Entry point
+# VAULT OPERATIONS  (Authorization: Bearer <vault token>)
 # =============================================================================
+@app.route("/api/add_password", methods=["POST"])
+@require_vault
+def add_password(username, golden_int):
+    data = body()
+    s_name = field(data, "service_name", max_len=256)
+    s_user = field(data, "service_username", required=False, max_len=256)
+    s_pass = field(data, "password_to_save", max_len=MAX_PASSWORD_LEN, strip=False)
+    rate_limit("vault_write:user", username.lower(), 60, 15 * 60)
 
-if __name__ == '__main__':
-    print("[MAIN] Starting Shamir Vault backend…")
-    check_frontend_build()
-    port = int(os.environ.get('PORT', 8080))
-    print(f"[MAIN] Listening on 0.0.0.0:{port}")
-    app.run(debug=False, host='0.0.0.0', port=port)
+    rows = vault_rows(username)
+    status = assess_key(username, golden_int, rows)
+    if status == "mismatch":
+        raise ApiError(KEY_MISMATCH_MSG, 409, "KEY_MISMATCH")
+    pin_key_check(username, golden_int)   # first entry defines / confirms the verifier
+
+    f = Fernet(golden_int_to_fernet(golden_int))
+    db().table("shares").insert({
+        "username": username,
+        "service_name": s_name,
+        "service_username": s_user,
+        "encrypted_password": f.encrypt(s_pass.encode()).decode(),
+    }).execute()
+    return jsonify({"status": "success", "message": "Password stored!"})
+
+
+@app.route("/api/get_passwords", methods=["POST"])
+@require_vault
+def get_passwords(username, golden_int):
+    f = Fernet(golden_int_to_fernet(golden_int))
+    rows = vault_rows(username)
+    result, failed = [], 0
+    for row in rows:
+        try:
+            dec = f.decrypt(row["encrypted_password"].encode()).decode()
+            result.append({"service": row.get("service_name"), "username": row.get("service_username") or "",
+                           "password": dec})
+        except Exception:
+            failed += 1
+    if rows and not result:
+        raise ApiError(KEY_MISMATCH_MSG, 409, "KEY_MISMATCH")
+    return jsonify({"status": "success", "passwords": result, "undecryptable": failed,
+                    "empty": not rows})
+
+
+# =============================================================================
+# Retired endpoints (were unauthenticated or leaked secrets) — explicit 410
+# =============================================================================
+_RETIRED = {
+    "/api/login": "Legacy unlock without TOTP was removed. Use the normal unlock flow.",
+    "/api/register/complete": "Removed: it disclosed the golden key. Use /api/register/result.",
+    "/api/totp/verify": "Removed: unauthenticated TOTP oracle.",
+    "/api/recovery/upload-new-share1": "Removed: recovery no longer rotates share1.",
+    "/api/check_credentials": "Removed: username enumeration.",
+    "/api/debug_google_creds": "Removed.",
+    "/api/test-callback": "Removed.",
+    "/api/login/google": "Removed.",
+    "/api/login/google/callback": "Removed.",
+}
+
+
+def _retired_view(msg):
+    def view():
+        return jsonify({"status": "error", "code": "GONE", "message": msg}), 410
+    return view
+
+
+for _path, _msg in _RETIRED.items():
+    app.add_url_rule(_path, endpoint="retired" + _path.replace("/", "_"),
+                     view_func=_retired_view(_msg), methods=["GET", "POST"])
+
+
+# =============================================================================
+# Local entry point (Vercel imports `app` via api/index.py)
+# =============================================================================
+if __name__ == "__main__":
+    port = int(os.environ.get("PORT", 8080))
+    app.run(debug=False, host="127.0.0.1", port=port)

@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { QRCodeSVG } from 'qrcode.react';
 
-const API_URL = "https://shamirsecurity-098.onrender.com";
+import { apiPost } from '../config';
 
 // ─── Icons ────────────────────────────────────────────────────────────────────
 const QRIcon = () => (
@@ -185,7 +185,10 @@ export default function TOTPSetup({ onBack, onComplete, sessionToken, initialSte
   }, []);
 
   const handleSetup = async () => {
-    if (!username.trim()) { setError('Please enter your username.'); return; }
+    if (!sessionToken) {
+      setError('For security, unlock with your password and local share first, then choose "Need to setup QR code?".');
+      return;
+    }
     
     // Validation: Ensure the username matches the session
     if (loggedUserName && username.trim().toLowerCase() !== loggedUserName.trim().toLowerCase()) {
@@ -195,11 +198,7 @@ export default function TOTPSetup({ onBack, onComplete, sessionToken, initialSte
 
     setError(''); setLoading(true);
     try {
-      const res  = await fetch(`${API_URL}/api/totp/setup`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username: username.trim() }),
-      });
-      const data = await res.json();
+      const data = await apiPost('/api/totp/setup', { session_token: sessionToken });
       if (data.status === 'success') {
         setTotpSecret(data.secret);
         setProvisioningUri(data.provisioning_uri);
@@ -215,18 +214,9 @@ export default function TOTPSetup({ onBack, onComplete, sessionToken, initialSte
     if (totpCode.length !== 6) { setError('Please enter the 6-digit code.'); return; }
     setError('');    setLoading(true);
     try {
-      const endpoint = sessionToken ? `/api/unlock/complete` : `/api/totp/verify`;
-      const body = sessionToken 
-        ? { session_token: sessionToken, totp_code: totpCode }
-        : { username: username.trim(), code: totpCode };
-
-      const res  = await fetch(`${API_URL}${endpoint}`, {
-        method: 'POST', 
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      });
-      const data = await res.json();
-      if (data.status === 'success' || data.valid) {
+      if (!sessionToken) { setError('Session missing. Please unlock again.'); return; }
+      const data = await apiPost('/api/unlock/complete', { session_token: sessionToken, totp_code: totpCode });
+      if (data.status === 'success') {
         if (onComplete) onComplete(data);
         else setStep('done');
       } else {

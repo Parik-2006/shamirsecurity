@@ -3,7 +3,8 @@ import { useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { ServiceLogo, VaultCyberBg } from './VaultShared';
 
-const API_URL = "https://shamirsecurity-098.onrender.com";
+import { apiPost } from './config';
+import { getVaultSession, clearVaultSession } from './session';
 
 /* ── Icons ──────────────────────────────────────────────────────── */
 const LockIcon = () => (
@@ -91,8 +92,9 @@ export default function RegistrationVaultPage() {
   const navigate = useNavigate();
 
   // ── ALL ORIGINAL LOGIC PRESERVED EXACTLY ──
-  const username  = localStorage.getItem('vaultUser') || 'User';
-  const goldenKey = localStorage.getItem('goldenKey') || '';
+  const session    = getVaultSession();
+  const username   = session?.username || 'User';
+  const vaultToken = session?.token || '';
 
   const [vaultData,      setVaultData]      = useState([]);
   const [error,          setError]          = useState('');
@@ -105,14 +107,10 @@ export default function RegistrationVaultPage() {
 
   const fetchVault = () => {
     setLoading(true);
-    fetch(`${API_URL}/api/get_passwords`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username, golden_key: goldenKey }),
-    })
-      .then(r => r.json())
+    apiPost('/api/get_passwords', {}, { token: vaultToken })
       .then(data => {
         if (data.status === 'success') setVaultData(data.passwords);
+        else if (data.code === 'SESSION_EXPIRED' || data.code === 'SESSION_INVALID') setError('Your vault session expired. Please unlock again.');
         else setError('Failed to load vault: ' + (data.message || 'Unknown error'));
       })
       .catch(() => setError('Network error loading vault.'))
@@ -120,26 +118,20 @@ export default function RegistrationVaultPage() {
   };
 
   useEffect(() => {
-    if (!goldenKey) { setLoading(false); return; }
+    if (!vaultToken) { setLoading(false); return; }
     fetchVault();
-  }, [username, goldenKey]);
+  }, [username, vaultToken]);
 
   const handleAddPassword = async (e) => {
     e.preventDefault();
     if (!newService || !newPass) { setError('Please fill Service name and Password'); return; }
     setError(''); setLoading(true);
     try {
-      const res = await fetch(`${API_URL}/api/add_password`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          username, golden_key: goldenKey,
-          service_name: newService,
-          service_username: newServiceUser,
-          password_to_save: newPass,
-        }),
-      });
-      const data = await res.json();
+      const data = await apiPost('/api/add_password', {
+        service_name: newService,
+        service_username: newServiceUser,
+        password_to_save: newPass,
+      }, { token: vaultToken });
       if (data.status === 'success') {
         setNewService(''); setNewServiceUser(''); setNewPass('');
         setAddSuccess(true); setTimeout(() => setAddSuccess(false), 1800);
@@ -149,7 +141,7 @@ export default function RegistrationVaultPage() {
     finally { setLoading(false); }
   };
 
-  const handleLogout = () => { localStorage.clear(); navigate('/'); };
+  const handleLogout = () => { clearVaultSession(); navigate('/'); };
 
   const filtered = vaultData.filter(item =>
     !search ||

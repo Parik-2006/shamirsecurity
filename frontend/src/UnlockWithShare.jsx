@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 
-const API_URL = "https://shamirsecurity-098.onrender.com";
+import { API_URL } from "./config"; // dead component (not imported anywhere)
 
 // ─── Icons ─────────────────────────────────────────────────────────────────
 const ArrowLeftIcon = () => (

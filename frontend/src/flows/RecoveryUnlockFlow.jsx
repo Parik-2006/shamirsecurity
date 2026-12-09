@@ -2,7 +2,8 @@ import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { TOTPInput } from '../pages/TOTPSetup';
 
-const API_URL = "https://shamirsecurity-098.onrender.com";
+import { apiPost } from '../config';
+import { newNonce, savePending, loadPending, clearPending } from '../session';
 
 const ArrowLeftIcon = () => (
   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -42,7 +43,7 @@ const ShieldIcon = () => (
 );
 
 function StepBar({ step }) {
-  const labels = ['Authenticate', 'TOTP Code', 'Download Share', 'Upload & Unlock'];
+  const labels = ['Authenticate', 'Code + Password', 'Download Share', 'Open Vault'];
   return (
     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', marginBottom: 28, gap: 0 }}>
       {labels.map((label, i) => {
@@ -82,6 +83,18 @@ function StepBar({ step }) {
   );
 }
 
+const RECOVERY_ERRORS = {
+  GOOGLE_DENIED: 'Google sign-in was cancelled.',
+  MISSING_STATE: 'The sign-in response was incomplete. Please start again.',
+  SESSION_NOT_FOUND: 'Recovery session not found. Please start again.',
+  SESSION_ALREADY_USED: 'This recovery link was already used. Please start again.',
+  SESSION_EXPIRED: 'Recovery session expired. Please start again.',
+  GOOGLE_ACCOUNT_MISMATCH: 'That Google account is not the one linked to this vault.',
+  SHARE1_NOT_FOUND: 'No recovery share was found in that Google Drive. Sign in with the account you used when creating the vault.',
+  OAUTH_NO_IDENTITY: 'Google did not confirm your identity. Please try again.',
+  RECOVERY_FAILED: 'Recovery failed. Please try again.',
+};
+
 export default function RecoveryUnlockFlow({ username: propUsername, onUnlock, onBack }) {
   const [step,         setStep]         = useState(0);
   const [inputUser,    setInputUser]    = useState(propUsername || '');
@@ -89,38 +102,37 @@ export default function RecoveryUnlockFlow({ username: propUsername, onUnlock, o
   const [recoveryUser, setRecoveryUser] = useState('');
   const [totpCode,     setTotpCode]     = useState('');
   const [tempShare,    setTempShare]    = useState('');
-  const [internalPw,   setInternalPw]   = useState('');
+  const [newPw,        setNewPw]        = useState('');
+  const [newPw2,       setNewPw2]       = useState('');
+  const [vaultToken,   setVaultToken]   = useState('');
+  const [expiresIn,    setExpiresIn]    = useState(1800);
   const [downloaded,   setDownloaded]   = useState(false);
-  const [uploaded,     setUploaded]     = useState('');
-  const [uploadedName, setUploadedName] = useState('');
-  const [dragOver,     setDragOver]     = useState(false);
   const [loading,      setLoading]      = useState(false);
   const [error,        setError]        = useState('');
-  const fileRef = useRef(null);
 
   // Detect OAuth redirect back with recovery params
   useEffect(() => {
     const p      = new URLSearchParams(window.location.search);
     const rTotp  = p.get('recovery_totp');
     const rId    = p.get('recovery_id');
-    const rUser  = p.get('username');
     const rError = p.get('recovery_error');
 
     if (rError) {
-      setError(decodeURIComponent(rError.replace(/\+/g, ' ')));
+      setError(RECOVERY_ERRORS[rError] || 'Recovery failed. Please try again.');
+      clearPending('recovery');
       window.history.replaceState({}, '', window.location.pathname);
       return;
     }
 
     if (rTotp === '1' && rId) {
-      const storedUser = rUser
-        ? decodeURIComponent(rUser.replace(/\+/g, ' '))
-        : localStorage.getItem('recovery_user') || '';
-      const storedPw = localStorage.getItem('recovery_internal_pw') || '';
-      setRecoveryId(rId);
-      setRecoveryUser(storedUser);
-      setInternalPw(storedPw);
-      setStep(1);
+      const pending = loadPending('recovery');
+      if (!pending || pending.recovery_id !== rId) {
+        setError('This recovery was started in another tab or browser. Please start again here.');
+      } else {
+        setRecoveryId(rId);
+        setRecoveryUser(pending.username || '');
+        setStep(1);
+      }
       window.history.replaceState({}, '', window.location.pathname);
     }
   }, []);
@@ -131,20 +143,11 @@ export default function RecoveryUnlockFlow({ username: propUsername, onUnlock, o
     if (!user) { setError('Please enter your username.'); return; }
     setError(''); setLoading(true);
     try {
-      const res  = await fetch(`${API_URL}/api/recovery/init`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username: user }),
-      });
-      const data = await res.json();
+      const nonce = newNonce();
+      const data = await apiPost('/api/recovery/init', { username: user, nonce });
       if (data.status === 'redirect' && data.auth_url) {
-        // Generate a random internal password the user never sees
-        const pw = (typeof crypto !== 'undefined' && crypto.randomUUID)
-          ? crypto.randomUUID()
-          : Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
-        localStorage.setItem('recovery_id',         data.recovery_id);
-        localStorage.setItem('recovery_user',        user);
-        localStorage.setItem('recovery_internal_pw', pw);
+        // Binds the Google round-trip to this tab (sessionStorage, not localStorage).
+        savePending('recovery', { recovery_id: data.recovery_id, username: user, nonce });
         window.location.href = data.auth_url;
       } else {
         setError(data.message || 'Could not start recovery. Please try again.');
@@ -156,29 +159,30 @@ export default function RecoveryUnlockFlow({ username: propUsername, onUnlock, o
     }
   };
 
-  // STEP 1: Verify TOTP → backend reconstructs vault, rotates shares, returns new_local_share
+  // STEP 1: TOTP + a password the user chooses → backend re-derives share3 from
+  // share1 (Drive) + share2 (server) and returns it encrypted under that password.
+  // Nothing is rotated: the old local file keeps working and recovery is repeatable.
   const handleTOTP = async () => {
     const code = totpCode.replace(/\s/g, '');
     if (code.length !== 6) { setError('Enter all 6 digits.'); return; }
+    if (newPw.length < 8) { setError('Choose a password of at least 8 characters for your new share file.'); return; }
+    if (newPw !== newPw2) { setError('The two passwords do not match.'); return; }
+    const pending = loadPending('recovery');
+    if (!pending || pending.recovery_id !== recoveryId) { setError('Recovery session lost. Please start again.'); return; }
     setError(''); setLoading(true);
-    const pw = internalPw || localStorage.getItem('recovery_internal_pw') || '';
     try {
-      const res  = await fetch(`${API_URL}/api/recovery/complete`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          recovery_id:  recoveryId,
-          totp_code:    code,
-          new_password: pw,         // user never sees this
-        }),
+      const data = await apiPost('/api/recovery/complete', {
+        recovery_id:  recoveryId,
+        nonce:        pending.nonce,
+        totp_code:    code,
+        new_password: newPw,
       });
-      const data = await res.json();
       if (data.status === 'success') {
         setTempShare(data.new_local_share);
-        setInternalPw(pw);
-        localStorage.removeItem('recovery_id');
-        localStorage.removeItem('recovery_user');
-        localStorage.removeItem('recovery_internal_pw');
+        setVaultToken(data.vault_token);
+        setExpiresIn(data.expires_in || 1800);
+        setNewPw(''); setNewPw2('');
+        clearPending('recovery');
         setStep(2);
       } else {
         setError(data.message || 'Invalid code. Please try again.');
@@ -205,38 +209,10 @@ export default function RecoveryUnlockFlow({ username: propUsername, onUnlock, o
     setDownloaded(true);
   };
 
-  // STEP 3: Upload and unlock
-  const readFile = (file) => {
-    if (!file) return;
-    const r = new FileReader();
-    r.onload = (e) => { setUploaded(e.target.result.trim()); setUploadedName(file.name); };
-    r.readAsText(file);
-  };
-
-  const handleUnlock = async () => {
-    if (!uploaded) { setError('Please upload the share file.'); return; }
-    setError(''); setLoading(true);
-    try {
-      const res  = await fetch(`${API_URL}/api/login`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          username:    recoveryUser,
-          password:    internalPw,
-          local_share: uploaded,
-        }),
-      });
-      const data = await res.json();
-      if (data.status === 'success') {
-        onUnlock(data.golden_key, recoveryUser);
-      } else {
-        setError(data.message || 'Verification failed. Make sure you uploaded the correct file.');
-      }
-    } catch {
-      setError('Network error. Please try again.');
-    } finally {
-      setLoading(false);
-    }
+  // STEP 3: open the vault with the session the backend already issued (TOTP was verified).
+  const handleOpenVault = () => {
+    if (!vaultToken) { setError('Session missing. Please start recovery again.'); return; }
+    onUnlock(vaultToken, recoveryUser, expiresIn);
   };
 
   return (
@@ -361,7 +337,7 @@ export default function RecoveryUnlockFlow({ username: propUsername, onUnlock, o
               </motion.div>
             )}
 
-            {/* ── STEP 1: TOTP only (no password field) ───────────── */}
+            {/* ── STEP 1: TOTP + new share-file password ───────────── */}
             {step === 1 && (
               <motion.div key="s1"
                 initial={{ opacity: 0, x: 12 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -12 }}
@@ -393,7 +369,7 @@ export default function RecoveryUnlockFlow({ username: propUsername, onUnlock, o
                   </p>
                 </div>
 
-                <div style={{ marginBottom: 28 }}>
+                <div style={{ marginBottom: 22 }}>
                   <TOTPInput
                     value={totpCode}
                     onChange={setTotpCode}
@@ -401,6 +377,20 @@ export default function RecoveryUnlockFlow({ username: propUsername, onUnlock, o
                     loading={loading}
                   />
                 </div>
+
+                <p style={{ color: 'var(--text-secondary)', fontSize: 13, margin: '0 0 10px' }}>
+                  Choose a password for your new <strong style={{ color: 'var(--gold)' }}>local_share.enc</strong>
+                </p>
+                <input
+                  type="password" autoComplete="new-password" placeholder="New password (min 8 characters)"
+                  value={newPw} onChange={e => setNewPw(e.target.value)}
+                  className="sv-input" style={{ width: '100%', marginBottom: 10 }}
+                />
+                <input
+                  type="password" autoComplete="new-password" placeholder="Confirm password"
+                  value={newPw2} onChange={e => setNewPw2(e.target.value)}
+                  className="sv-input" style={{ width: '100%', marginBottom: 22 }}
+                />
 
                 <button
                   onClick={handleTOTP}
@@ -450,8 +440,9 @@ export default function RecoveryUnlockFlow({ username: propUsername, onUnlock, o
                   Vault Reconstructed!
                 </h3>
                 <p style={{ color: 'var(--text-secondary)', fontSize: 13, lineHeight: 1.7, marginBottom: 28 }}>
-                  Download your <strong style={{ color: 'var(--gold)' }}>temporary local_share.enc</strong> file.
-                  <br />You'll upload it in the next step to unlock your vault.
+                  Download your new <strong style={{ color: 'var(--gold)' }}>local_share.enc</strong>.
+                  <br />Use it with the password you just chose for future unlocks.
+                  <br /><span style={{ color: 'var(--text-muted)', fontSize: 12 }}>Your previous share file (if you still have it) keeps working with its old password.</span>
                 </p>
 
                 <button
@@ -479,7 +470,7 @@ export default function RecoveryUnlockFlow({ username: propUsername, onUnlock, o
                     <motion.button
                       key="next"
                       initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
-                      onClick={() => setStep(3)}
+                      onClick={handleOpenVault}
                       style={{
                         width: '100%', height: 52,
                         display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10,
@@ -489,96 +480,10 @@ export default function RecoveryUnlockFlow({ username: propUsername, onUnlock, o
                         boxShadow: '0 4px 20px rgba(255,215,80,0.3)',
                       }}
                     >
-                      Next: Upload & Unlock →
+                      Open My Vault →
                     </motion.button>
                   )}
                 </AnimatePresence>
-              </motion.div>
-            )}
-
-            {/* ── STEP 3: Upload & Unlock ──────────────────────────── */}
-            {step === 3 && (
-              <motion.div key="s3"
-                initial={{ opacity: 0, x: 12 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -12 }}
-                transition={{ duration: 0.25 }}
-              >
-                <div style={{ textAlign: 'center', marginBottom: 22 }}>
-                  <p style={{ color: 'var(--text-secondary)', fontSize: 14, lineHeight: 1.65 }}>
-                    Upload the <strong style={{ color: 'var(--gold)' }}>local_share.enc</strong> you just downloaded to unlock your vault.
-                  </p>
-                </div>
-
-                {/* Drop zone */}
-                <div
-                  onClick={() => fileRef.current?.click()}
-                  onDragOver={e => { e.preventDefault(); setDragOver(true); }}
-                  onDragLeave={() => setDragOver(false)}
-                  onDrop={e => { e.preventDefault(); setDragOver(false); readFile(e.dataTransfer.files[0]); }}
-                  style={{
-                    border: `2px dashed ${dragOver ? '#5ad2be' : uploaded ? 'rgba(62,207,142,0.6)' : 'rgba(90,210,190,0.3)'}`,
-                    borderRadius: 14, padding: '40px 24px', textAlign: 'center',
-                    cursor: 'pointer',
-                    background: dragOver ? 'rgba(90,210,190,0.06)' : uploaded ? 'rgba(62,207,142,0.04)' : 'rgba(255,255,255,0.015)',
-                    transition: 'all 0.2s', marginBottom: 20,
-                  }}
-                >
-                  <input
-                    ref={fileRef}
-                    type="file"
-                    accept=".enc,.txt"
-                    onChange={e => readFile(e.target.files[0])}
-                    style={{ display: 'none' }}
-                  />
-                  <div style={{ color: uploaded ? '#3ecf8e' : 'rgba(90,210,190,0.5)', marginBottom: 12, display: 'flex', justifyContent: 'center' }}>
-                    {uploaded ? <span style={{ fontSize: 36 }}>✓</span> : <UploadCloudIcon />}
-                  </div>
-                  {uploaded ? (
-                    <div>
-                      <div style={{ color: '#3ecf8e', fontSize: 14, fontWeight: 600 }}>File ready</div>
-                      <div style={{ color: 'var(--text-muted)', fontSize: 12, marginTop: 4 }}>{uploadedName}</div>
-                    </div>
-                  ) : (
-                    <div>
-                      <div style={{ color: 'var(--text-secondary)', fontSize: 14 }}>
-                        Drop your file here or <span style={{ color: '#5ad2be' }}>browse</span>
-                      </div>
-                      <div style={{ color: 'var(--text-muted)', fontSize: 12, marginTop: 4 }}>
-                        The local_share.enc you just downloaded
-                      </div>
-                    </div>
-                  )}
-                </div>
-
-                <button
-                  onClick={handleUnlock}
-                  disabled={loading || !uploaded}
-                  style={{
-                    width: '100%', height: 52,
-                    display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10,
-                    background: uploaded ? 'var(--gold)' : 'rgba(255,215,80,0.08)',
-                    border: `1px solid ${uploaded ? 'transparent' : 'rgba(255,215,80,0.15)'}`,
-                    borderRadius: 12, cursor: (loading || !uploaded) ? 'not-allowed' : 'pointer',
-                    color: uploaded ? '#0d0f12' : 'rgba(255,215,80,0.3)',
-                    fontFamily: 'var(--font-display)', fontSize: 15, fontWeight: 700,
-                    boxShadow: uploaded ? '0 4px 20px rgba(255,215,80,0.3)' : 'none',
-                    opacity: loading ? 0.7 : 1, transition: 'all 0.25s',
-                  }}
-                >
-                  {loading && <span className="sv-spinner" style={{ borderTopColor: '#0d0f12', width: 18, height: 18 }} />}
-                  {loading ? 'Unlocking Vault…' : 'Unlock My Vault'}
-                </button>
-
-                <button
-                  onClick={() => { setStep(2); setUploaded(''); setUploadedName(''); setError(''); }}
-                  style={{
-                    width: '100%', marginTop: 14, background: 'none', border: 'none',
-                    color: 'var(--text-muted)', cursor: 'pointer', fontSize: 12,
-                    fontFamily: 'var(--font-mono)', textDecoration: 'underline',
-                    textDecorationColor: 'rgba(255,255,255,0.12)',
-                  }}
-                >
-                  ← Back to download
-                </button>
               </motion.div>
             )}
 
@@ -605,7 +510,7 @@ export default function RecoveryUnlockFlow({ username: propUsername, onUnlock, o
         <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: 6, marginTop: 16 }}>
           <div style={{ width: 5, height: 5, borderRadius: '50%', background: '#5ad2be', opacity: 0.6 }} />
           <span style={{ fontSize: 10, color: 'var(--text-muted)', letterSpacing: '0.1em', textTransform: 'uppercase' }}>
-            Shamir 2-of-3 · Share rotation · E2E encrypted
+            Shamir 2-of-3 · Share reconstruction · TOTP verified
           </span>
         </div>
       </motion.div>
