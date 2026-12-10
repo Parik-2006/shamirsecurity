@@ -504,12 +504,12 @@ function VaultRingsOverlay() {
 /* ── Floating encrypted packet indicators ───────────────────────── */
 function PacketIndicators() {
   const packets = [
-    { label: 'AES-256-GCM', x: '8%', y: '15%', delay: 0 },
-    { label: 'SHA-512', x: '78%', y: '12%', delay: 0.3 },
+    { label: 'PBKDF2-SHA256', x: '8%', y: '15%', delay: 0 },
+    { label: 'Fernet · AES-128', x: '78%', y: '12%', delay: 0.3 },
     { label: 'HMAC · OK', x: '5%', y: '72%', delay: 0.6 },
-    { label: 'RSA-4096', x: '80%', y: '78%', delay: 0.9 },
+    { label: 'HKDF-SHA256', x: '80%', y: '78%', delay: 0.9 },
     { label: '2-of-3 ✓', x: '82%', y: '44%', delay: 1.2 },
-    { label: 'TLS 1.3', x: '4%', y: '44%', delay: 1.5 },
+    { label: 'TLS', x: '4%', y: '44%', delay: 1.5 },
   ];
 
   return (

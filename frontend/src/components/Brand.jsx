@@ -7,7 +7,7 @@ import React from 'react';
 export const BRAND_NAME = 'ShamirSecurity';
 
 /** Full logo with wordmark. `width` is the rendered CSS width in px (height keeps 3:2). */
-export function BrandLogo({ width = 360, priority = false, style }) {
+export function BrandLogo({ width = 360, priority = false, className, style }) {
   return (
     <img
       src="/brand/logo-480.webp"
@@ -20,6 +20,7 @@ export function BrandLogo({ width = 360, priority = false, style }) {
       fetchPriority={priority ? 'high' : 'auto'}
       loading={priority ? 'eager' : 'lazy'}
       style={{ display: 'block', width: `min(${width}px, 82vw)`, height: 'auto', userSelect: 'none', ...style }}
+      className={className}
       draggable={false}
     />
   );

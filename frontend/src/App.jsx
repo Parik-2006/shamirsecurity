@@ -408,17 +408,15 @@ function AmbientGlow() {
 
 /* ── Floating crypto tags ──────────────────────────────────────── */
 function CryptoTags() {
+  // Only what the app really uses: Fernet (AES-128-CBC + HMAC-SHA256) for entries and the
+  // local share, PBKDF2-SHA256 and HKDF-SHA256 for key derivation, Shamir 2-of-3, and HTTPS (TLS).
   const tags = [
-    { text: 'AES-256-GCM', x: '5%', y: '14%', delay: 0, cyan: false },
-    { text: 'SHA-512', x: '76%', y: '10%', delay: 0.5, cyan: true },
-    { text: 'HMAC ✓', x: '3%', y: '58%', delay: 1.0, cyan: true },
-    { text: 'RSA-4096', x: '80%', y: '62%', delay: 1.5, cyan: false },
-    { text: 'TLS 1.3', x: '82%', y: '32%', delay: 2.0, cyan: true },
-    { text: 'PBKDF2', x: '4%', y: '34%', delay: 2.5, cyan: false },
-    { text: 'Shamir SSS', x: '72%', y: '84%', delay: 0.8, cyan: false },
-    { text: 'E2E Encrypted', x: '3%', y: '80%', delay: 1.8, cyan: true },
-    { text: 'secp256k1', x: '40%', y: '6%', delay: 1.2, cyan: false },
-    { text: 'ChaCha20', x: '42%', y: '92%', delay: 0.3, cyan: true },
+    { text: 'Shamir 2-of-3', x: '5%', y: '14%', delay: 0, cyan: false },
+    { text: 'HMAC-SHA256', x: '78%', y: '12%', delay: 0.5, cyan: true },
+    { text: 'PBKDF2-SHA256', x: '4%', y: '36%', delay: 2.5, cyan: false },
+    { text: 'TLS', x: '84%', y: '34%', delay: 2.0, cyan: true },
+    { text: 'Fernet · AES-128', x: '3%', y: '60%', delay: 1.0, cyan: true },
+    { text: 'HKDF-SHA256', x: '80%', y: '62%', delay: 1.5, cyan: false },
   ];
 
   return (
@@ -739,12 +737,7 @@ function App() {
           className="sv-login"
           initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
           transition={{ duration: 0.4 }}
-          style={{
-            position: 'relative', minHeight: '100vh', width: '100%',
-            background: 'var(--bg-base)',
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
-            overflow: 'hidden', paddingTop: 72, paddingBottom: 120,
-          }}
+          style={{ background: 'var(--bg-base)' }}
         >
           <LoginBackground />
           <AmbientGlow />
@@ -752,6 +745,7 @@ function App() {
           <ScanLines />
           <TopNav onNavigate={handleNavigate} />
 
+          <main className="sv-login-main">
           <motion.div
             initial={{ opacity: 0, y: 28 }}
             animate={{ opacity: 1, y: 0 }}
@@ -766,12 +760,13 @@ function App() {
               initial={{ opacity: 0, y: -10 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ delay: 0.25 }}
-              style={{ textAlign: 'center', marginBottom: 24, display: 'flex', flexDirection: 'column', alignItems: 'center' }}
+              className="sv-login-brand"
+              style={{ textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center' }}
             >
               <h1 className="sv-visually-hidden">ShamirSecurity · Shamir Vault</h1>
-              <BrandLogo width={360} priority style={{ margin: '-12px 0 -6px' }} />
+              <BrandLogo width={300} priority className="sv-login-logo" />
               <p style={{
-                marginTop: 4, color: 'var(--text-secondary)',
+                marginTop: 2, color: 'var(--text-secondary)',
                 fontSize: '0.7rem', letterSpacing: '0.13em', textTransform: 'uppercase',
               }}>
                 Secure Multi-Key Secret Management
@@ -789,8 +784,9 @@ function App() {
             <motion.button
               whileHover={{ scale: 1.05, color: '#5ad2be' }}
               onClick={() => setPage('recovery-unlock')}
+              className="sv-login-recovery"
               style={{
-                marginTop: 24, background: 'none', border: 'none',
+                background: 'none', border: 'none',
                 color: 'rgba(90,210,190,0.6)', cursor: 'pointer',
                 fontFamily: 'var(--font-display)', fontSize: '0.8rem',
                 fontWeight: 600, letterSpacing: '0.04em', textDecoration: 'underline',
@@ -800,7 +796,7 @@ function App() {
             </motion.button>
             <motion.div
               initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 0.55 }}
-              style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 18 }}
+              style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 8 }}
             >
               <motion.div
                 animate={{ opacity: [1, 0.4, 1], boxShadow: ['0 0 6px rgba(74,222,128,0.6)', '0 0 12px rgba(74,222,128,0.9)', '0 0 6px rgba(74,222,128,0.6)'] }}
@@ -812,6 +808,7 @@ function App() {
               </span>
             </motion.div>
           </motion.div>
+          </main>
           <SiteFooter />
         </motion.div>
       )}

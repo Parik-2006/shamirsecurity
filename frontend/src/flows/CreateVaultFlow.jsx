@@ -30,7 +30,7 @@ export default function CreateVaultFlow({
         background: 'rgba(13,16,20,0.88)',
         border: '1px solid rgba(255,215,80,0.14)',
         borderRadius: 20,
-        padding: '32px 28px 28px',
+        padding: 'clamp(18px, 3.2dvh, 30px) 26px clamp(16px, 2.8dvh, 26px)',
         backdropFilter: 'blur(24px)',
         boxShadow: '0 12px 56px rgba(0,0,0,0.65), 0 0 0 1px rgba(255,215,80,0.05) inset',
         position: 'relative', overflow: 'hidden',
@@ -42,8 +42,8 @@ export default function CreateVaultFlow({
         background: 'linear-gradient(90deg, transparent, rgba(255,215,80,0.4), transparent)',
       }} />
 
-      <div style={{ marginBottom: 16 }}>
-        <label className="sv-label">Username</label>
+      <div style={{ marginBottom: 'clamp(10px, 1.8dvh, 16px)' }}>
+        <label className="sv-label" htmlFor="login-username">Username</label>
         <input
           className="sv-input" type="text" id="login-username"
           name="username" placeholder="your_username" autoComplete="username"
@@ -52,8 +52,8 @@ export default function CreateVaultFlow({
         />
       </div>
 
-      <div style={{ marginBottom: 24 }}>
-        <label className="sv-label">Master Password</label>
+      <div style={{ marginBottom: 'clamp(14px, 2.4dvh, 22px)' }}>
+        <label className="sv-label" htmlFor="login-password">Master Password</label>
         <input
           className="sv-input" type="password" id="login-password"
           name="password" placeholder="••••••••••••" autoComplete="current-password"
@@ -80,7 +80,7 @@ export default function CreateVaultFlow({
         whileTap={{ scale: 0.98 }}
         className="sv-btn sv-btn-primary sv-btn-full"
         onClick={onCreateVault} disabled={loading}
-        style={{ height: 48, marginBottom: 10 }}
+        style={{ height: 'clamp(42px, 5.6dvh, 48px)', marginBottom: 8 }}
       >
         {loading && <span className="sv-spinner" />}
         Create New Vault
@@ -91,13 +91,13 @@ export default function CreateVaultFlow({
         whileTap={{ scale: 0.98 }}
         className="sv-btn sv-btn-secondary sv-btn-full"
         onClick={onUnlockLogin} disabled={loading}
-        style={{ height: 48 }}
+        style={{ height: 'clamp(42px, 5.6dvh, 48px)' }}
       >
         {loading && <span className="sv-spinner" style={{ borderTopColor: 'var(--text-secondary)' }} />}
         Unlock Vault
       </motion.button>
 
-      <p style={{ marginTop: 20, color: 'var(--text-muted)', fontSize: '0.68rem', textAlign: 'center', lineHeight: 1.65 }}>
+      <p style={{ marginTop: 'clamp(10px, 1.8dvh, 16px)', marginBottom: 0, color: 'var(--text-muted)', fontSize: '0.68rem', textAlign: 'center', lineHeight: 1.55 }}>
         Vault creation requires Google OAuth for multi-share key distribution.
       </p>
     </motion.div>

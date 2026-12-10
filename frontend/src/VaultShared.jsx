@@ -1600,12 +1600,12 @@ export function VaultPageCyberBg() {
     const LOG_POOL = [
       'DECRYPT_ATTEMPT >> SHA-256 verified',
       'VAULT_ACCESS >> key_fragment[2] matched',
-      'AUTH_TOKEN >> HMAC-SHA512 valid',
+      'AUTH_TOKEN >> HMAC-SHA256 valid',
       'SHAMIR_SHARE >> threshold 2/3 achieved',
-      'INTEGRITY_CHECK >> merkle root OK',
-      'SESSION_KEYS >> AES-256-GCM active',
+      'KEY_CHECK >> HMAC verifier OK',
+      'ENTRIES >> Fernet (AES-128) sealed',
       'ANOMALY_SCAN >> no threats detected',
-      'AUDIT_LOG >> entry signed & sealed',
+      'SESSION >> epoch check passed',
     ];
     const logs = Array.from({ length: 6 }, (_, i) => ({
       text:  LOG_POOL[i % LOG_POOL.length],
