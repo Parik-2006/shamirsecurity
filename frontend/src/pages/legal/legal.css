@@ -32,16 +32,6 @@
   text-decoration: none;
 }
 
-.legal-brand-mark {
-  width: 32px;
-  height: 32px;
-  border-radius: 9px;
-  background: var(--gold-muted);
-  border: 1px solid var(--gold-border);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
 
 .legal-nav { display: flex; gap: 8px; flex-wrap: wrap; }
 

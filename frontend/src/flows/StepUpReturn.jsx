@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { FlowBrand } from '../components/Brand';
 import { apiPost } from '../config';
 import { loadPending, clearPending, setVaultSession } from '../session';
 
@@ -57,6 +58,7 @@ export default function StepUpReturn({ params, onOpenVault, onHome }) {
   return (
     <div className="sv-page" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: '100vh' }}>
       <div style={{ maxWidth: 460, padding: 28, textAlign: 'center' }}>
+        <FlowBrand />
         {state === 'loading' && <p>Finishing key rotation…</p>}
         {state === 'error' && (
           <>

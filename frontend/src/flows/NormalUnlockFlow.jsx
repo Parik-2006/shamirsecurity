@@ -1,4 +1,5 @@
 import React, { useState, useRef } from 'react';
+import { FlowBrand } from '../components/Brand';
 import { motion, AnimatePresence } from 'framer-motion';
 import { TOTPInput } from '../pages/TOTPSetup';
 
@@ -89,6 +90,7 @@ export default function NormalUnlockFlow({ username, password, onUnlock, onBack,
           <ArrowLeftIcon /> Back
         </button>
 
+        <FlowBrand />
         <div className="sv-card" style={{ padding: '36px 32px', position: 'relative' }}>
           <div style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 2, background: 'linear-gradient(90deg, transparent, rgba(255,215,80,0.5), transparent)' }} />
           

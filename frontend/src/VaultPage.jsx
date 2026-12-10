@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { BrandMark } from './components/Brand';
 import { useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { ServiceLogo, VaultPageCyberBg } from './VaultShared';
@@ -8,11 +9,6 @@ import { getVaultSession, clearVaultSession } from './session';
 import SecurityPanel from './flows/SecurityPanel';
 
 /* ── Icons ──────────────────────────────────────────────────────── */
-const LockIcon = () => (
-  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-    <rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>
-  </svg>
-);
 const EyeIcon = () => (
   <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
     <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>
@@ -256,20 +252,12 @@ export default function VaultPage({ username: propUser, vaultToken: propToken, o
         }}>
           {/* Brand */}
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <div style={{
-              width: 32, height: 32, borderRadius: 8,
-              background: 'rgba(255,215,80,0.1)',
-              border: '1px solid rgba(255,215,80,0.25)',
-              display: 'flex', alignItems: 'center', justifyContent: 'center',
-              color: 'var(--gold)',
-            }}>
-              <LockIcon />
-            </div>
+            <BrandMark size={32} />
             <span style={{
               fontFamily: 'var(--font-display)', fontWeight: 800,
               fontSize: '1rem', color: 'var(--gold)', letterSpacing: '0.05em',
             }}>
-              Shamir Vault
+              ShamirSecurity
             </span>
             <span style={{
               fontSize: '0.62rem', color: 'rgba(255,215,80,0.4)',

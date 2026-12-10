@@ -2,9 +2,21 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/vite.svg" />
+    <link rel="icon" href="/favicon.ico" sizes="48x48" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/site.webmanifest" />
+    <meta name="theme-color" content="#0d0f12" />
+    <link rel="preload" as="image" type="image/webp" href="/brand/logo-480.webp"
+          imagesrcset="/brand/logo-480.webp 480w, /brand/logo-960.webp 960w" imagesizes="(max-width: 480px) 82vw, 360px" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>ShamirSecurity · Shamir Vault</title>
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="ShamirSecurity" />
+    <meta property="og:title" content="ShamirSecurity · Shamir Vault" />
+    <meta property="og:description" content="A password vault whose master key is split 2-of-3 with Shamir Secret Sharing." />
+    <meta property="og:image" content="https://shamirsecurity.vercel.app/og-image.jpg" />
+    <meta name="twitter:card" content="summary_large_image" />
     <meta name="description" content="ShamirSecurity (Shamir Vault) is a password vault that splits its master key into three shares with Shamir Secret Sharing: one in your Google Drive, one on our server and one in a password-protected file you keep." />
   </head>
   <body>

@@ -1,22 +1,13 @@
 import React, { useEffect } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import './legal.css';
+import { BrandMark } from '../../components/Brand';
 
 // One place for the public identity used by both legal pages and the footer.
 export const APP_NAME = 'ShamirSecurity';
 export const PRODUCT_NAME = 'Shamir Vault';
 export const CONTACT_EMAIL = 'parikshithbb.cs25@rvce.edu.in';
 export const LAST_UPDATED = '10 December 2026';
-
-function Lock() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--gold)" strokeWidth="2"
-      strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
-      <path d="M7 11V7a5 5 0 0 1 10 0v4" />
-    </svg>
-  );
-}
 
 export function Mail() {
   return <a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a>;
@@ -41,7 +32,7 @@ export default function LegalLayout({ title, children }) {
     <div className="legal-page">
       <header className="legal-topbar">
         <Link to="/" className="legal-brand">
-          <span className="legal-brand-mark"><Lock /></span>
+          <BrandMark size={34} />
           {APP_NAME}
         </Link>
         <nav className="legal-nav" aria-label="Legal">

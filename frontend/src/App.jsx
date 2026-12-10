@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate, useLocation, Link } from 'react-router-dom';
 import { CONTACT_EMAIL } from './pages/legal/LegalLayout';
+import { BrandLogo, BrandMark } from './components/Brand';
 import VaultPage from './VaultPage';
 import RegistrationVaultPage from './RegistrationVaultPage';
 import Documentation from './pages/documentation';
@@ -26,17 +27,6 @@ if (typeof window !== 'undefined') {
       alert('Graphics context lost. Please refresh the page.');
     }
   });
-}
-
-/* ── Lock Icon ─────────────────────────────────────────────── */
-function LockIcon({ size = 24, color = 'currentColor' }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none"
-      stroke={color} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-      <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
-      <path d="M7 11V7a5 5 0 0 1 10 0v4" />
-    </svg>
-  );
 }
 
 /* ════════════════════════════════════════════════════════════════
@@ -436,6 +426,7 @@ function CryptoTags() {
       {tags.map((tag, i) => (
         <motion.div
           key={i}
+          className="sv-crypto-tag"
           initial={{ opacity: 0, scale: 0.85 }}
           animate={{ opacity: [0, 0.55, 0.35, 0.55], y: [0, -5, 0], scale: 1 }}
           transition={{
@@ -506,6 +497,7 @@ function ScanLines() {
 function TopNav({ onNavigate }) {
   return (
     <motion.nav
+      className="sv-topnav"
       initial={{ opacity: 0, y: -12 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ delay: 0.1, duration: 0.4 }}
@@ -601,7 +593,7 @@ export function AuthSuccessPage() {
         style={{ maxWidth: 480, width: '100%', padding: '48px 40px', textAlign: 'center' }}
       >
         <div style={{ marginBottom: 24 }}>
-          <LockIcon size={40} color={error ? 'var(--red)' : 'var(--gold)'} />
+          <BrandMark size={56} style={{ margin: '0 auto', opacity: error ? 0.75 : 1 }} />
         </div>
         <h2 style={{ fontFamily: 'var(--font-display)', fontSize: '1.6rem', marginBottom: 12 }}>
           Registration Status
@@ -758,6 +750,7 @@ function App() {
       {page === 'login' && (
         <motion.div
           key="login-centered"
+          className="sv-login"
           initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
           transition={{ duration: 0.4 }}
           style={{
@@ -787,30 +780,12 @@ function App() {
               initial={{ opacity: 0, y: -10 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ delay: 0.25 }}
-              style={{ textAlign: 'center', marginBottom: 32 }}
+              style={{ textAlign: 'center', marginBottom: 24, display: 'flex', flexDirection: 'column', alignItems: 'center' }}
             >
-              <motion.div
-                animate={{ boxShadow: ['0 0 16px rgba(255,215,80,0.1)', '0 0 36px rgba(255,215,80,0.22)', '0 0 16px rgba(255,215,80,0.1)'] }}
-                transition={{ duration: 3, repeat: Infinity, ease: 'easeInOut' }}
-                style={{
-                  width: 56, height: 56, borderRadius: 16,
-                  background: 'rgba(255,215,80,0.08)',
-                  border: '1px solid rgba(255,215,80,0.22)',
-                  display: 'flex', alignItems: 'center', justifyContent: 'center',
-                  margin: '0 auto 18px',
-                }}
-              >
-                <LockIcon size={26} color="var(--gold)" />
-              </motion.div>
-              <h1 style={{
-                fontFamily: 'var(--font-display)', fontWeight: 800,
-                fontSize: '2rem', color: 'var(--gold)',
-                letterSpacing: '0.03em', margin: 0, lineHeight: 1.1,
-              }}>
-                Shamir Vault
-              </h1>
+              <h1 className="sv-visually-hidden">ShamirSecurity · Shamir Vault</h1>
+              <BrandLogo width={360} priority style={{ margin: '-12px 0 -6px' }} />
               <p style={{
-                marginTop: 8, color: 'var(--text-muted)',
+                marginTop: 4, color: 'var(--text-secondary)',
                 fontSize: '0.7rem', letterSpacing: '0.13em', textTransform: 'uppercase',
               }}>
                 Secure Multi-Key Secret Management

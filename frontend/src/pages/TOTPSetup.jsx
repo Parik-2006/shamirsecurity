@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { FlowBrand } from '../components/Brand';
 import { motion, AnimatePresence } from 'framer-motion';
 import { QRCodeSVG } from 'qrcode.react';
 
@@ -334,6 +335,7 @@ export default function TOTPSetup({ onBack, onComplete, sessionToken, initialSte
           </p>
         </div>
 
+        <FlowBrand />
         <div className="sv-card" style={{ padding: '32px 28px', position: 'relative', overflow: 'hidden' }}>
           {/* Accent line */}
           <div style={{

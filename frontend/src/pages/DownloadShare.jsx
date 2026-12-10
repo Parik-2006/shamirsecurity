@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { FlowBrand } from '../components/Brand';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { apiPost } from '../config';
@@ -715,6 +716,7 @@ export default function DownloadShare() {
             background: 'linear-gradient(90deg, transparent, rgba(255,215,80,0.6), transparent)',
           }} />
 
+          <FlowBrand style={{ marginBottom: 18 }} />
           {/* Header */}
           <div style={{ textAlign: 'center', marginBottom: 28 }}>
             <motion.div

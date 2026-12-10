@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { FlowBrand } from '../components/Brand';
 import { motion, AnimatePresence } from 'framer-motion';
 import { TOTPInput } from '../pages/TOTPSetup';
 
@@ -232,6 +233,7 @@ export default function RecoveryUnlockFlow({ username: propUsername, onUnlock, o
         transition={{ duration: 0.4 }}
         style={{ width: '100%', maxWidth: 500 }}
       >
+        <FlowBrand />
         {/* Back — only on steps 0 and 1 */}
         {step <= 1 && (
           <button
