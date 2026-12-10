@@ -7,3 +7,11 @@ backend/pending_registrations.json
 db
 docs
 *.log
+
+# Never upload credentials or local env files with CLI deployments
+*oauth*.json
+client_secret*.json
+credentials*.json
+.env.local
+.env.*.local
+.vercel

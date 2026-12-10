@@ -65,3 +65,8 @@ exports/
 audit-*.json
 audit-*.txt
 pgdata/
+
+# OAuth client / service credentials: never commit (staging-oauth.json, client_secret_*.json, ...)
+*oauth*.json
+client_secret*.json
+credentials*.json
