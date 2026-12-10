@@ -46,6 +46,32 @@ import pyotp
 log = logging.getLogger("shamir")
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"))
 
+
+class _RedactQueryFilter(logging.Filter):
+    """Strip OAuth query parameters (one-time `code`, `state`) from any log line."""
+    _pat = re.compile(r"([?&](?:code|state|recovery_id|stepup_id|session_token)=)[^&\s\"]+")
+
+    def filter(self, record):
+        try:
+            msg = record.getMessage()
+        except Exception:
+            return True
+        clean = self._pat.sub(r"\1<redacted>", msg)
+        if clean != msg:
+            record.msg, record.args = clean, ()
+        return True
+
+
+for _h in logging.getLogger().handlers:
+    _h.addFilter(_RedactQueryFilter())
+# Access-log lines carry full callback URLs; request-level HTTP client lines carry
+# usernames and record ids. Neither is needed in production logs.
+for _name in ("werkzeug", "httpx", "httpcore", "hpack", "googleapiclient.discovery_cache"):
+    logging.getLogger(_name).setLevel(logging.WARNING)
+# Google may return a superset/subset of the requested scopes; let the token exchange
+# finish and verify the scopes we need explicitly (require_drive_scope).
+os.environ.setdefault("OAUTHLIB_RELAX_TOKEN_SCOPE", "1")
+
 APP_VERSION = "2.0.0-security"
 
 # ---------------------------------------------------------------------------
@@ -71,8 +97,9 @@ MAX_PASSWORD_LEN = 1024
 MAX_FIELD_LEN = 512
 MAX_SECRET_LEN = 4096
 
+DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file"
 GOOGLE_SCOPES = [
-    "https://www.googleapis.com/auth/drive.file",
+    DRIVE_SCOPE,
     "https://www.googleapis.com/auth/userinfo.email",
     "https://www.googleapis.com/auth/userinfo.profile",
     "openid",
@@ -769,6 +796,54 @@ def verified_google_identity(credentials):
     return info["sub"], info.get("email")
 
 
+def require_drive_scope(credentials):
+    """The user can untick the Drive checkbox on Google's consent screen. Fail clearly."""
+    granted = getattr(credentials, "granted_scopes", None)
+    if granted is None:
+        return                      # not reported: the Drive call itself will tell us
+    if isinstance(granted, str):
+        granted = granted.split()
+    if DRIVE_SCOPE not in set(granted):
+        log.warning("google: drive.file scope not granted")
+        raise ApiError("Google Drive access was not granted. Start again and allow it.",
+                       403, "DRIVE_PERMISSION_MISSING")
+
+
+def _drive_reasons(exc):
+    reasons = []
+    for d in (getattr(exc, "error_details", None) or []):
+        if isinstance(d, dict) and d.get("reason"):
+            reasons.append(d["reason"])
+    if not reasons:
+        try:
+            err = json.loads(getattr(exc, "content", b"") or b"{}").get("error", {})
+            reasons = [e.get("reason") for e in err.get("errors", []) + err.get("details", [])
+                       if isinstance(e, dict) and e.get("reason")]
+        except Exception:
+            pass
+    return reasons
+
+
+def drive_api_error(exc, stage):
+    """Translate a Google Drive HttpError into an ApiError. Logs status/reason only."""
+    from googleapiclient.errors import HttpError
+    if not isinstance(exc, HttpError):
+        return None
+    status = getattr(getattr(exc, "resp", None), "status", None)
+    reasons = _drive_reasons(exc)
+    log.error("google drive %s failed: status=%s reason=%s", stage, status, ",".join(reasons) or "unknown")
+    if "accessNotConfigured" in reasons or "SERVICE_DISABLED" in reasons:
+        return ApiError("Google Drive is not enabled for this app. Please contact support.",
+                        503, "DRIVE_API_DISABLED")
+    if "storageQuotaExceeded" in reasons:
+        return ApiError("Your Google Drive is full.", 507, "DRIVE_QUOTA_EXCEEDED")
+    if status in (401, 403) and any(r in ("insufficientPermissions", "insufficientFilePermissions",
+                                          "authError", "ACCESS_TOKEN_SCOPE_INSUFFICIENT") for r in reasons):
+        return ApiError("Google Drive access was not granted. Start again and allow it.",
+                        403, "DRIVE_PERMISSION_MISSING")
+    return ApiError("Google Drive is temporarily unavailable. Please try again.", 503, "DRIVE_UNAVAILABLE")
+
+
 def drive_service(credentials):
     from googleapiclient.discovery import build
     return build("drive", "v3", credentials=credentials, cache_discovery=False)
@@ -781,10 +856,26 @@ def drive_escape(s):
 def drive_upload_share1(service, username, share1_str):
     from googleapiclient.http import MediaIoBaseUpload
     media = MediaIoBaseUpload(io.BytesIO(share1_str.encode()), mimetype="text/plain")
-    service.files().create(body={"name": f"{username}_share1.txt"}, media_body=media, fields="id").execute()
+    try:
+        service.files().create(body={"name": f"{username}_share1.txt"}, media_body=media, fields="id").execute()
+    except Exception as e:
+        err = drive_api_error(e, "upload")
+        if err:
+            raise err from None
+        raise
 
 
 def drive_find_share1_candidates(service, username, limit=10):
+    try:
+        return _drive_find_share1_candidates(service, username, limit)
+    except Exception as e:
+        err = drive_api_error(e, "read")
+        if err:
+            raise err from None
+        raise
+
+
+def _drive_find_share1_candidates(service, username, limit=10):
     from googleapiclient.http import MediaIoBaseDownload
     q = f"name = '{drive_escape(username + '_share1.txt')}' and trashed = false"
     files = service.files().list(q=q, spaces="drive", orderBy="modifiedTime desc",
@@ -883,6 +974,17 @@ def register_init():
     return jsonify({"status": "redirect", "auth_url": auth_url, "reg_id": reg_id})
 
 
+def _burn_registration(reg_id):
+    """A failed callback can't be retried (Google codes are single-use): scrub the
+    pending key material so it never lingers, and make the row unusable."""
+    try:
+        db().table("pending_registrations").update(
+            {"completed": True, "result_consumed": True, "secret_enc": None, "local_share": ""}
+        ).eq("reg_id", reg_id).execute()
+    except Exception:
+        log.warning("could not scrub failed registration", exc_info=True)
+
+
 @app.route("/api/google/callback")
 def google_callback():
     def fail(code):
@@ -893,6 +995,7 @@ def google_callback():
     state, code = request.args.get("state", ""), request.args.get("code", "")
     if not state or not code or len(state) > 128:
         return fail("MISSING_STATE")
+    stage, loaded = "lookup", False
     try:
         resp = db().table("pending_registrations").select("*").eq("reg_id", state).execute()
         if not resp.data:
@@ -900,24 +1003,31 @@ def google_callback():
         reg = resp.data[0]
         if reg.get("completed") or not reg.get("secret_enc"):
             return fail("REGISTRATION_ALREADY_USED")
+        loaded = True
         if time.time() - float(reg.get("created_at") or 0) > REGISTRATION_TTL:
-            return fail("REGISTRATION_EXPIRED")
+            raise ApiError("Registration expired.", 410, "REGISTRATION_EXPIRED")
         username = reg["username"]
         secret = decrypt_at_rest(reg["secret_enc"])
 
+        stage = "token_exchange"
         flow = get_google_flow()
         if reg.get("code_verifier"):
             flow.fetch_token(code=code, code_verifier=reg["code_verifier"])
         else:
             flow.fetch_token(code=code)
         credentials = flow.credentials
+        stage = "identity"
         google_sub, _email = verified_google_identity(credentials)
+        require_drive_scope(credentials)
 
+        stage = "username_check"
         if username_taken(username):          # raced with another registration
-            return fail("USERNAME_TAKEN")
+            raise ApiError("That username is not available.", 409, "USERNAME_TAKEN")
 
+        stage = "drive_upload"
         drive_upload_share1(drive_service(credentials), username, secret["s1"])
 
+        stage = "vault_create"
         golden_int = int(secret["k"])
         # vault_accounts.username is the primary key: this insert is the uniqueness lock.
         db().table("vault_accounts").insert({
@@ -925,18 +1035,26 @@ def google_callback():
             "google_sub": google_sub, "created_at": time.time(), "updated_at": time.time(),
         }).execute()
         try:
+            # Mark the result collectable *before* share2 is written: if share2 fails, the
+            # account row is removed and the pending row is scrubbed (no vault row is ever deleted).
+            stage = "finalize"
+            db().table("pending_registrations").update({"completed": True}).eq("reg_id", state).execute()
+            stage = "share2_store"
             db().table("shares").insert({"username": username, "share_data": secret["s2"]}).execute()
         except Exception:
             db().table("vault_accounts").delete().eq("username", username).execute()
             raise
-
-        db().table("pending_registrations").update({"completed": True}).eq("reg_id", state).execute()
         log.info("registration completed")
         return frontend_redirect("/download-share", reg_status="ok")
     except ApiError as e:
+        log.warning("registration failed: stage=%s code=%s", stage, e.code)
+        if loaded:
+            _burn_registration(state)
         return fail(e.code)
-    except Exception:
-        log.exception("registration callback failed")
+    except Exception as e:
+        log.error("registration failed: stage=%s error=%s", stage, type(e).__name__, exc_info=True)
+        if loaded:
+            _burn_registration(state)
         return fail("REGISTRATION_FAILED")
 
 
@@ -1266,6 +1384,7 @@ def recovery_callback():
             flow.fetch_token(code=code)
         credentials = flow.credentials
         google_sub, _email = verified_google_identity(credentials)
+        require_drive_scope(credentials)
         if is_stepup:
             return _stepup_callback(sess, credentials, google_sub)
 
@@ -1284,10 +1403,23 @@ def recovery_callback():
         }).eq("recovery_id", recovery_id).execute()
         return frontend_redirect("/", recovery_totp="1", recovery_id=recovery_id)
     except ApiError as e:
+        log.warning("%s callback failed: code=%s", err_param["name"].split("_")[0], e.code)
+        _burn_session(recovery_id)
         return fail(e.code)
-    except Exception:
-        log.exception("recovery callback failed")
+    except Exception as e:
+        log.error("recovery callback failed: error=%s", type(e).__name__, exc_info=True)
+        _burn_session(recovery_id)
         return fail("RECOVERY_FAILED")
+
+
+def _burn_session(sid):
+    """Single-use Google code is spent: close the session and drop pending material."""
+    try:
+        db().table("recovery_sessions").update(
+            {"completed": True, "payload_enc": None, "share1_enc": None}
+        ).eq("recovery_id", sid).eq("completed", False).execute()
+    except Exception:
+        log.warning("could not close failed session", exc_info=True)
 
 
 @app.route("/api/recovery/complete", methods=["POST"])

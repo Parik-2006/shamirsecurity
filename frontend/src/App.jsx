@@ -581,6 +581,10 @@ const OAUTH_ERRORS = {
   USERNAME_TAKEN: 'That username is not available.',
   OAUTH_NO_IDENTITY: 'Google did not confirm your identity. Please try again.',
   REGISTRATION_FAILED: 'Registration failed. Please try again.',
+  DRIVE_API_DISABLED: "Google Drive isn't available for this app right now, so nothing was saved. Please try again later or contact support.",
+  DRIVE_PERMISSION_MISSING: "Google Drive access wasn't granted. Start again and tick the Google Drive permission on Google's screen.",
+  DRIVE_QUOTA_EXCEEDED: "Your Google Drive is full. Free up some space and start again.",
+  DRIVE_UNAVAILABLE: "Google Drive didn't respond. Please start again in a moment.",
 };
 export function AuthSuccessPage() {
   const params = new URLSearchParams(window.location.search);
