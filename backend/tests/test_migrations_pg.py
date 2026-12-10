@@ -106,6 +106,19 @@ def test_stub_reproduces_the_live_vulnerability(conn):
     assert as_role(conn, "anon", "SELECT share_data FROM public.shares") == [("2-123",)]
 
 
+def test_001_adds_columns_to_the_production_shaped_tables_and_drops_the_bogus_default(conn):
+    run(conn, sql("001_additive.sql"))
+    d = conn.execute("SELECT column_default FROM information_schema.columns WHERE table_name='pending_registrations' "
+                     "AND column_name='code_verifier'").fetchone()[0]
+    assert d is None
+    # the patched backend's inserts work against the production column set
+    assert as_role(conn, "service_role", """INSERT INTO public.pending_registrations
+        (reg_id, username, share1, golden_key, local_share, secret_enc, nonce_hash, code_verifier, created_at,
+         completed, result_consumed) VALUES ('r1', 'u', '', '', 'ls', 'enc', 'h', NULL, 1, false, false)""") is None
+    assert as_role(conn, "service_role", """INSERT INTO public.recovery_sessions
+        (recovery_id, username, purpose, payload_enc, nonce_hash, attempts) VALUES ('s1', 'u', 'rotate', 'p', 'h', 0)""") is None
+
+
 def test_001_002_002b_lock_out_api_roles_and_keep_service_role(conn):
     run(conn, "INSERT INTO public.shares (username, share_data) VALUES ('victim', '2-123')")
     apply_all(conn)
@@ -213,7 +226,7 @@ def test_003_cleans_plaintext_and_keeps_vault_data(conn):
     apply_all(conn)
     old = "EXTRACT(EPOCH FROM NOW()) - 200000"
     run(conn, f"""
-        INSERT INTO public.shares (username, share_data) VALUES ('u1', '2-1');
+        INSERT INTO public.shares (username, share_data, golden_key, local_share) VALUES ('u1', '2-1', '123', 'blob');
         INSERT INTO public.shares (username, service_name, encrypted_password) VALUES ('u1', 's', 'c');
         INSERT INTO public.pending_registrations (reg_id, username, golden_key, share1, local_share, created_at)
              VALUES ('old', 'u1', '123', '1-1', 'blob', {old}),
@@ -229,6 +242,9 @@ def test_003_cleans_plaintext_and_keeps_vault_data(conn):
     assert conn.execute("SELECT reg_id, golden_key, share1 FROM public.pending_registrations").fetchall() == [("new", "", "")]
     assert conn.execute("SELECT share1_temp FROM public.recovery_sessions").fetchall() == [(None,)]
     assert conn.execute("SELECT count(*) FROM public.shares WHERE username='u1'").fetchone()[0] == 2
+    assert conn.execute("SELECT count(*) FROM public.shares WHERE golden_key IS NOT NULL "
+                        "OR local_share IS NOT NULL").fetchone()[0] == 0
+    assert conn.execute("SELECT share_data FROM public.shares WHERE share_data IS NOT NULL").fetchall() == [("2-1",)]
 
 
 # --------------------------------------------------------------------------- 000 exposure check
@@ -263,9 +279,10 @@ def exposure_findings(rep):
 
 def test_000_flags_the_vulnerable_state_and_clears_after_containment(conn):
     before = exposure_findings(query_a(conn))
-    assert before["rls_off_and_anon_select"] == ["pending_registrations"]
-    assert before["permissive_policy"] == ["recovery_sessions", "shares", "totp_secrets"]
-    assert "vault_shares" in before["storage_open"] and len(before["storage_open"]) == 4
+    # Exactly what production's Query A showed on 2026-12-10:
+    assert before["rls_off_and_anon_select"] == ["pending_registrations", "shares"]
+    assert before["permissive_policy"] == ["pending_registrations", "recovery_sessions", "shares", "totp_secrets"]
+    assert "vault_shares" in before["storage_open"] and len(before["storage_open"]) == 1 + 7
     run(conn, sql("001_additive.sql"))
     mid = exposure_findings(query_a(conn))
     assert mid["anon_sv_functions"] == [] and mid["permissive_policy"]          # 001 alone contains nothing
@@ -282,6 +299,7 @@ def test_000_counts_query_runs_on_any_legacy_column_set(conn):
                  INSERT INTO public.shares (username, share_data) VALUES ('u', '2-1');""")
     counts = json.loads(conn.execute(_query("as legacy_data_counts;")).fetchone()[0])
     assert counts["pending_rows_with_golden_key"] == 1 and counts["vault_users"] == 1
+    assert counts["shares_id_is_identity"] == "YES" and counts["shares_rows_with_golden_key"] == 0
     run(conn, "ALTER TABLE public.pending_registrations DROP COLUMN golden_key; "
               "ALTER TABLE public.recovery_sessions DROP COLUMN share1_temp")
     counts = json.loads(conn.execute(_query("as legacy_data_counts;")).fetchone()[0])

@@ -51,6 +51,19 @@ BEGIN
   END IF;
 END $$;
 
+-- 0. Production's shares table also has legacy golden_key / local_share columns
+--    (000 Query A, 2026-12-10). Blank them if present (to_jsonb keeps this portable).
+DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public'
+             AND table_name = 'shares' AND column_name = 'golden_key') THEN
+    EXECUTE 'UPDATE public.shares SET golden_key = NULL WHERE golden_key IS NOT NULL';
+  END IF;
+  IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public'
+             AND table_name = 'shares' AND column_name = 'local_share') THEN
+    EXECUTE 'UPDATE public.shares SET local_share = NULL WHERE local_share IS NOT NULL';
+  END IF;
+END $$;
+
 -- 1. Plaintext share1 copies left in recovery sessions by the old callback.
 UPDATE public.recovery_sessions SET share1_temp = NULL WHERE share1_temp IS NOT NULL;
 

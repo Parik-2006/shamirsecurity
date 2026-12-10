@@ -14,6 +14,9 @@ ALTER TABLE public.pending_registrations ADD COLUMN IF NOT EXISTS secret_enc    
 ALTER TABLE public.pending_registrations ADD COLUMN IF NOT EXISTS nonce_hash      TEXT;
 ALTER TABLE public.pending_registrations ADD COLUMN IF NOT EXISTS result_consumed BOOLEAN DEFAULT FALSE;
 ALTER TABLE public.pending_registrations ADD COLUMN IF NOT EXISTS code_verifier   TEXT;
+-- Production has DEFAULT 'nullable'::text here (a literal string, not NULL). Remove it so
+-- a row without a PKCE verifier never carries a fake one.
+ALTER TABLE public.pending_registrations ALTER COLUMN code_verifier DROP DEFAULT;
 
 -- recovery_sessions: encrypted share1 candidates, browser binding, attempt counter
 ALTER TABLE public.recovery_sessions ADD COLUMN IF NOT EXISTS share1_enc TEXT;

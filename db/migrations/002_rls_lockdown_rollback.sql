@@ -12,6 +12,7 @@ DROP POLICY IF EXISTS "recovery_sessions_all" ON public.recovery_sessions;
 CREATE POLICY "Allow all for anon"    ON public.shares            FOR ALL TO anon USING (true) WITH CHECK (true);
 CREATE POLICY "totp_secrets_all"      ON public.totp_secrets      FOR ALL USING (true) WITH CHECK (true);
 CREATE POLICY "recovery_sessions_all" ON public.recovery_sessions FOR ALL USING (true) WITH CHECK (true);
--- pending_registrations had policies that are not in the repo; restore them from the
--- Query A output of 000_readonly_exposure_check.sql captured BEFORE applying 002.
+-- pending_registrations: the pre-002 production policy (000 Query A, 2026-12-10).
+DROP POLICY IF EXISTS "nice" ON public.pending_registrations;
+CREATE POLICY "nice" ON public.pending_registrations FOR SELECT USING (true);
 COMMIT;

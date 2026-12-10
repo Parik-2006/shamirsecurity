@@ -77,7 +77,14 @@ select jsonb_pretty(jsonb_build_object(
   'pending_rows_with_share1',      (select count(*) from public.pending_registrations p where coalesce(to_jsonb(p)->>'share1', '') <> ''),
   'recovery_rows_total',           (select count(*) from public.recovery_sessions),
   'recovery_rows_with_share1',     (select count(*) from public.recovery_sessions r where to_jsonb(r)->>'share1_temp' is not null),
-  'totp_rows',                     (select count(*) from public.totp_secrets)
+  'totp_rows',                     (select count(*) from public.totp_secrets),
+  'shares_rows_with_golden_key',   (select count(*) from public.shares s where coalesce(to_jsonb(s)->>'golden_key', '') <> ''),
+  'shares_rows_with_local_share',  (select count(*) from public.shares s where coalesce(to_jsonb(s)->>'local_share', '') <> ''),
+  'shares_rows_with_email',        (select count(*) from public.shares s where coalesce(to_jsonb(s)->>'email', '') <> ''),
+  'pending_rows_with_email',       (select count(*) from public.pending_registrations p where coalesce(to_jsonb(p)->>'email', '') <> ''),
+  'storage_objects_total',         (select count(*) from storage.objects),
+  'shares_id_is_identity',         (select is_identity from information_schema.columns
+                                     where table_schema = 'public' and table_name = 'shares' and column_name = 'id')
 )) as legacy_data_counts;
 
 

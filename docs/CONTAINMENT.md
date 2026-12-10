@@ -1,8 +1,17 @@
 # Supabase anonymous-access containment runbook
 
-**Status: live exposure presumed, not yet confirmed.** The ShamirSecurity Supabase
-project isn't in the Supabase account connected to the tooling, so nobody has read its
-live RLS state, and nothing was tested with the anon key. Step 1 confirms it, read-only.
+**Status (2026-12-10): EXPOSURE CONFIRMED — Path A.** The owner ran 000 Query A/B:
+- `shares` and `pending_registrations` have **RLS disabled** with full anon
+  SELECT/INSERT/UPDATE/DELETE grants.
+- `recovery_sessions` and `totp_secrets` have `USING (true)` policies for `public`.
+- `vault_shares` is a public bucket, and `storage.objects` has 7 anon policies,
+  including "Allow All" (SELECT `USING (true)` for every bucket).
+- Exposed data: 13 `pending_registrations` rows with a **plaintext golden key and share1**,
+  5 recovery rows with plaintext share1, 4 TOTP secrets, share2 + 9 encrypted entries of
+  6 vaults, and email/google_id columns.
+- Render uses the **anon** key.
+
+Every existing vault must be treated as fully compromised, for both reading and writing.
 
 **Ground rule:** the legacy Render code is **never** given the service-role / secret
 key. Its unauthenticated endpoints (`/api/login`, `/api/register/complete`,
