@@ -125,6 +125,8 @@ uses the **staging** project (§4a), never production.
 
 ## 5. Production cutover checklist
 
+The ordered, step-by-step version for this release is [RELEASE.md](RELEASE.md).
+
 - [ ] Containment done and verified (000 Query A clean). Render **suspended**, auto-deploy off.
 - [ ] `001` applied to production *(approval)*. Re-run Query A: `vault_accounts`, `sv_rate_limits`,
       new columns present; `anon_executable_functions` lists no `sv_` function. (Supabase's own
