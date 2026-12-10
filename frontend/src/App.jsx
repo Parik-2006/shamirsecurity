@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { useNavigate, useLocation } from 'react-router-dom';
+import { useNavigate, useLocation, Link } from 'react-router-dom';
+import { CONTACT_EMAIL } from './pages/legal/LegalLayout';
 import VaultPage from './VaultPage';
 import RegistrationVaultPage from './RegistrationVaultPage';
 import Documentation from './pages/documentation';
@@ -553,6 +554,23 @@ function TopNav({ onNavigate }) {
   );
 }
 
+/* ── Site footer: what Google access is for + legal links ───── */
+function SiteFooter() {
+  return (
+    <footer className="site-footer">
+      <p>
+        Shamir Vault uses Google sign-in to confirm your identity and saves one key share as a single file in
+        your Google Drive. It can only see files it created.
+      </p>
+      <nav aria-label="Legal">
+        <Link to="/privacy">Privacy Policy</Link>
+        <Link to="/terms">Terms of Service</Link>
+        <a href={`mailto:${CONTACT_EMAIL}`}>Contact</a>
+      </nav>
+    </footer>
+  );
+}
+
 /* ── Auth Success Page ─────────────────────────────────────────── */
 const OAUTH_ERRORS = {
   GOOGLE_DENIED: 'Google sign-in was cancelled.',
@@ -742,7 +760,7 @@ function App() {
             position: 'relative', minHeight: '100vh', width: '100%',
             background: 'var(--bg-base)',
             display: 'flex', alignItems: 'center', justifyContent: 'center',
-            overflow: 'hidden',
+            overflow: 'hidden', paddingTop: 72, paddingBottom: 120,
           }}
         >
           <LoginBackground />
@@ -825,10 +843,11 @@ function App() {
                 style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--green)', flexShrink: 0 }}
               />
               <span style={{ fontSize: '0.65rem', color: 'var(--text-muted)', letterSpacing: '0.1em', textTransform: 'uppercase' }}>
-                End-to-end encrypted · Shamir (2-of-3)
+                Encrypted at rest · Shamir (2-of-3)
               </span>
             </motion.div>
           </motion.div>
+          <SiteFooter />
         </motion.div>
       )}
 

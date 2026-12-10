@@ -8,11 +8,13 @@ import Documentation from './pages/documentation';
 import Verification from './pages/verification';
 import DownloadShare from './pages/DownloadShare';
 import About from './pages/about';
+import PrivacyPolicy from './pages/legal/PrivacyPolicy';
+import TermsOfService from './pages/legal/TermsOfService';
 // Duplicate import removed
 
 function Layout({ children }) {
   const location = useLocation();
-  const noSidebar = location.pathname === '/' || location.pathname === '/download-share';
+  const noSidebar = ['/', '/download-share', '/privacy', '/terms'].includes(location.pathname);
 
   const containerStyle = noSidebar
     ? { minHeight: '100vh', position: 'relative', zIndex: 1 }
@@ -42,6 +44,8 @@ export default function QuantumAppRouter() {
         <Route path="/documentation" element={<Documentation />} />
         <Route path="/verification" element={<Verification />} />
         <Route path="/about" element={<About />} />
+        <Route path="/privacy" element={<PrivacyPolicy />} />
+        <Route path="/terms" element={<TermsOfService />} />
 
         <Route path="/auth-success" element={<AuthSuccessPage />} />
 

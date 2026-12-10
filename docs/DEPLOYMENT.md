@@ -51,14 +51,17 @@ Google Cloud Console → APIs & Services → Credentials → OAuth 2.0 Client �
 **Authorized redirect URIs**: **add** (don't remove the Render ones yet):
 
 ```
-https://<project>-git-security-vercel-migration-<team-slug>.vercel.app/api/google/callback
-https://<project>-git-security-vercel-migration-<team-slug>.vercel.app/api/recovery/callback
-https://<project>.vercel.app/api/google/callback
-https://<project>.vercel.app/api/recovery/callback
+https://shamirsecurity-git-secur-27df4b-parikshith-b-bilchodes-projects.vercel.app/api/google/callback
+https://shamirsecurity-git-secur-27df4b-parikshith-b-bilchodes-projects.vercel.app/api/recovery/callback
+https://shamirsecurity.vercel.app/api/google/callback
+https://shamirsecurity.vercel.app/api/recovery/callback
 ```
 
-The two preview URIs go on the **staging OAuth client** (DEPLOYMENT §4a), not the
-production one. The production client gets only the two production URIs. TOTP
+(The branch alias is shortened by Vercel because the full name exceeds 63 characters; read
+it from the latest branch deployment's aliases if the project or branch changes.)
+
+The two preview URIs go on the **staging OAuth client**, which lives in a **separate Google
+Cloud project** (§4a), never on the production client. The production client gets only the two production URIs. TOTP
 enrolment and key rotation reuse `/api/recovery/callback`, so no other URI is needed.
 
 Google doesn't accept wildcards, so previews must use the **stable branch URL**, not
@@ -77,7 +80,7 @@ Preview deployments must never touch production data or credentials.
 | Supabase | existing project | a **second free project** (check the free active-project limit of the owning account; pause it when idle). Bootstrap: run `db/staging/staging_bootstrap.sql`, then `001`, `002`, `002b` (the `db/test` stub is for local Postgres only) |
 | Supabase key | `sb_secret_…` of production | `sb_secret_…` of staging |
 | `JWT_SECRET` / `DATA_ENCRYPTION_KEY` | production values | separate values |
-| Google OAuth | existing client | a **staging OAuth client** in the same Google Cloud project, with only the preview redirect URIs; still "Testing" mode with the test account added as a test user |
+| Google OAuth | existing client, existing Google Cloud project | a **separate Google Cloud project** (free) with the Google Drive API enabled, its own consent screen in **Testing** mode (test account added as a test user) and a staging OAuth client holding only the preview redirect URIs |
 | Google account | real users | one dedicated **test Google account** |
 
 Consequence: the preview proves the code against the same schema, but **not** against
@@ -136,6 +139,11 @@ uses the **staging** project (§4a), never production.
       and the unused `SUPABASE_KEY`, `FLASK_SECRET_KEY`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`,
       `GOOGLE_CREDENTIALS_B64`. Every var must target one environment only (no shared Preview/Production).
 - [ ] Production redirect URIs added to the **existing** OAuth client.
+- [ ] Production consent screen (existing project, *approval*): App name matches the homepage,
+      homepage `https://shamirsecurity.vercel.app/`, privacy `…/privacy`, terms `…/terms`,
+      authorized domain `shamirsecurity.vercel.app`, support/developer email set. All requested scopes
+      (`openid`, `userinfo.email`, `userinfo.profile`, `drive.file`) are non-sensitive, so only brand
+      verification applies. Consider dropping the unused `userinfo.email`/`userinfo.profile` first.
 - [ ] Merge `security/vercel-migration` → `main` *(approval)*, then **promote** the tested
       deployment *(approval)*. Smoke test: `/api/health`, then a throwaway register + unlock.
 - [ ] Update every public link (README, GitHub "website", anything shared) to the Vercel URL.
