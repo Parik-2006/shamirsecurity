@@ -1,17 +1,10 @@
 # Supabase anonymous-access containment runbook
 
-**Status (2026-12-10): EXPOSURE CONFIRMED — Path A.** The owner ran 000 Query A/B:
-- `shares` and `pending_registrations` have **RLS disabled** with full anon
-  SELECT/INSERT/UPDATE/DELETE grants.
-- `recovery_sessions` and `totp_secrets` have `USING (true)` policies for `public`.
-- `vault_shares` is a public bucket, and `storage.objects` has 7 anon policies,
-  including "Allow All" (SELECT `USING (true)` for every bucket).
-- Exposed data: 13 `pending_registrations` rows with a **plaintext golden key and share1**,
-  5 recovery rows with plaintext share1, 4 TOTP secrets, share2 + 9 encrypted entries of
-  6 vaults, and email/google_id columns.
-- Render uses the **anon** key.
-
-Every existing vault must be treated as fully compromised, for both reading and writing.
+**Status (2026-12-10): exposure confirmed and CONTAINED.** RLS is on for every app
+table, anon/authenticated grants and all permissive policies are gone, the storage bucket
+is private, and Render is suspended (it only ever had the anon key). The detailed incident
+record is kept privately by the owner, outside this public repository. Every vault that
+existed before containment must be treated as compromised (see Step 3).
 
 **Ground rule:** the legacy Render code is **never** given the service-role / secret
 key. Its unauthenticated endpoints (`/api/login`, `/api/register/complete`,
@@ -35,8 +28,8 @@ therefore means **taking Render offline**, not upgrading its key.
 ## Step 1: confirm, read-only (about 5 minutes, no approval needed)
 
 ### 1a. Run Query A in the SQL Editor
-1. Open the ShamirSecurity project at <https://supabase.com/dashboard> (project ref
-   starting `tacsr…`). **Check the project name before every step.**
+1. Open the ShamirSecurity project at <https://supabase.com/dashboard>.
+   **Check the project name before every step.**
 2. Left sidebar → **SQL Editor** → **New query** (or "+" / new snippet).
 3. Open `db/migrations/000_readonly_exposure_check.sql` locally. Copy **only Query A**,
    from `select jsonb_pretty(` through the first `as exposure_report;`.
