@@ -1,21 +1,24 @@
 import React from 'react';
 
-// ShamirSecurity brand assets (generated from the original LOGO.png, never redrawn):
-//   /brand/logo-480.webp, /brand/logo-960.webp : full lockup, original 3:2 proportions
-//   /brand/emblem-{64,128,256}.webp            : the central "S" emblem only (square crop)
+// ShamirSecurity brand assets (resized from the originals in the repo root, never redrawn):
+//   /brand/logo-480.webp, /brand/logo-960.webp : LOGO.png, full logo, homepage only
+//                                                (original 1312x1199 proportions, transparent)
+//   /brand/emblem-{64,128,256}.webp            : LOGO2.png, symbol only, every other placement
+//                                                (dark background made transparent, square)
+const LOGO_RATIO = 1199 / 1312;   // height / width of LOGO.png
 
 export const BRAND_NAME = 'ShamirSecurity';
 
-/** Full logo with wordmark. `width` is the rendered CSS width in px (height keeps 3:2). */
+/** Full logo with wordmark. `width` is the rendered CSS width in px (height keeps LOGO_RATIO). */
 export function BrandLogo({ width = 360, priority = false, className, style }) {
   return (
     <img
       src="/brand/logo-480.webp"
       srcSet="/brand/logo-480.webp 480w, /brand/logo-960.webp 960w"
-      sizes={`(max-width: 480px) 82vw, ${width}px`}
+      sizes={`(max-width: 480px) 72vw, ${width}px`}
       width={width}
-      height={Math.round((width * 2) / 3)}
-      alt={`${BRAND_NAME}: secure, share, recover`}
+      height={Math.round(width * LOGO_RATIO)}
+      alt={`${BRAND_NAME}: secure, share, recover. Secure multi-key secret management`}
       decoding="async"
       fetchPriority={priority ? 'high' : 'auto'}
       loading={priority ? 'eager' : 'lazy'}
@@ -38,7 +41,7 @@ export function BrandMark({ size = 32, style, alt = '' }) {
       alt={alt}
       aria-hidden={alt ? undefined : true}
       decoding="async"
-      style={{ display: 'block', width: size, height: size, borderRadius: Math.round(size * 0.22), flexShrink: 0, ...style }}
+      style={{ display: 'block', width: size, height: size, objectFit: 'contain', flexShrink: 0, ...style }}
       draggable={false}
     />
   );

@@ -1,4 +1,5 @@
 import React from 'react';
+import { BrandMark } from '../components/Brand';
 import { motion } from 'framer-motion';
 
 export default function About({ onClose }) {
@@ -20,6 +21,7 @@ export default function About({ onClose }) {
         style={{ background: '#151A21', borderRadius: 20, padding: '32px 24px', maxWidth: 380, width: '90vw', boxShadow: '0 8px 48px #000b, 0 1.5px 16px #23272f99', color: '#FFD66B', textAlign: 'center', position: 'relative' }}
         onClick={e => e.stopPropagation()}
       >
+        <BrandMark size={52} style={{ margin: '0 auto 12px' }} />
         <motion.h2 initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.4 }} style={{ color: '#FFD66B', fontSize: 24, fontWeight: 800, marginBottom: 18, textShadow: '0 2px 24px #FFD66B55' }}>
           About Shamir Vault
         </motion.h2>

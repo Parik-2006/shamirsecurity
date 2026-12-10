@@ -764,13 +764,8 @@ function App() {
               style={{ textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center' }}
             >
               <h1 className="sv-visually-hidden">ShamirSecurity · Shamir Vault</h1>
-              <BrandLogo width={300} priority className="sv-login-logo" />
-              <p style={{
-                marginTop: 2, color: 'var(--text-secondary)',
-                fontSize: '0.7rem', letterSpacing: '0.13em', textTransform: 'uppercase',
-              }}>
-                Secure Multi-Key Secret Management
-              </p>
+              {/* The logo artwork already carries "Secure multi-key secret management". */}
+              <BrandLogo width={280} priority className="sv-login-logo" />
             </motion.div>
 
             <CreateVaultFlow

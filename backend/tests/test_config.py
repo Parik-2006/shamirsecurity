@@ -65,12 +65,18 @@ def test_frontend_uses_single_api_config():
 
 
 def test_logo_preserved():
-    """The original logo is kept untracked in the working copy; the web assets are derived
-    from it. Wherever it exists it must be byte-identical (absent in CI clones)."""
+    """The original logos are kept untracked in the working copy; the web assets are derived
+    from them (LOGO.png: full logo; LOGO2.png / logo2.png: symbol). Wherever they exist they
+    must be byte-identical (absent in CI clones)."""
     import hashlib
     import pytest
-    path = os.path.join(REPO, "LOGO.png")
-    if not os.path.exists(path):
-        pytest.skip("LOGO.png is untracked (not in clean clones)")
-    with open(path, "rb") as fh:
-        assert hashlib.sha256(fh.read()).hexdigest() == "fe08e658d9fcdb11aef36d0e5e338cf3100297c04750f23ce56b60710091a21a"  # pragma: allowlist secret (public file checksum)
+    expected = {
+        "LOGO.png": "197ffb534d6aa0f4485434a4ec2336062fd8ff65fdd38c701b95600a852fd937",  # pragma: allowlist secret (public file checksum)
+        "logo2.png": "792bb3668f00b0f9a18160a27fdeb65aedbc77ca3dfa7172b9246877b8c6b8d9",  # pragma: allowlist secret (public file checksum)
+    }
+    present = [n for n in expected if os.path.exists(os.path.join(REPO, n))]
+    if not present:
+        pytest.skip("logo originals are untracked (not in clean clones)")
+    for name in present:
+        with open(os.path.join(REPO, name), "rb") as fh:
+            assert hashlib.sha256(fh.read()).hexdigest() == expected[name], name

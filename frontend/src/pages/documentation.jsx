@@ -1,4 +1,5 @@
 import React from 'react';
+import { BrandMark } from '../components/Brand';
 import { motion } from 'framer-motion';
 
 const palette = {
@@ -91,6 +92,7 @@ export default function Documentation({ onBack }) {
           >
             ← Back
           </button>
+          <BrandMark size={64} style={{ margin: '0 auto 12px' }} />
           <h1 style={{
             fontFamily: 'var(--font-display)',
             fontSize: 'clamp(1.8rem, 4vw, 2.6rem)',

@@ -274,10 +274,10 @@ html, body {
 }
 .sv-login-brand { margin-bottom: clamp(8px, 1.8dvh, 18px); }
 .sv-login-logo {
-  /* 3:2 logo; its width follows the screen height, never upscaled past 300 px */
-  width: clamp(168px, 33dvh, 300px) !important;
-  max-width: 82vw;
-  margin: calc(-1 * clamp(4px, 1.2dvh, 12px)) 0 -4px;
+  /* logo is ~1.09:1 (1312x1199); its width follows the screen height, max 280 px */
+  width: clamp(150px, 27dvh, 280px) !important;
+  max-width: 72vw;
+  margin: 0;
 }
 .sv-login-recovery { margin-top: clamp(10px, 2dvh, 20px); }
 .sv-login .site-footer { position: relative; flex-shrink: 0; padding: 8px 20px 12px; }
@@ -293,7 +293,7 @@ html, body {
 /* Short laptop windows (browser toolbars leave ~650-720 px): tighten further. */
 @media (max-height: 740px) and (min-width: 561px) {
   .sv-login-main { padding: 54px 0 6px; }
-  .sv-login-logo { width: clamp(150px, 29dvh, 300px) !important; margin-top: -6px; }
+  .sv-login-logo { width: clamp(130px, 25dvh, 280px) !important; }
   .sv-login-brand { margin-bottom: 6px; }
   .sv-login-recovery { margin-top: 8px; }
   .sv-login .site-footer { padding: 4px 20px 8px; }
