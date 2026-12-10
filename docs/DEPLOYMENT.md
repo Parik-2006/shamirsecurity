@@ -124,7 +124,9 @@ uses the **staging** project (§4a), never production.
 
 - [ ] Containment done and verified (000 Query A clean). Render **suspended**, auto-deploy off.
 - [ ] `001` applied to production *(approval)*. Re-run Query A: `vault_accounts`, `sv_rate_limits`,
-      new columns present; `anon_executable_functions` empty.
+      new columns present; `anon_executable_functions` lists no `sv_` function. (Supabase's own
+      `rls_auto_enable` may appear: it `RETURNS event_trigger`, so Postgres refuses to call it directly
+      and it can't be invoked through the API. It's harmless.)
 - [ ] Preview tests §4.6 all pass on the exact commit being promoted.
 - [ ] `python -m pytest` green (including the Postgres migration tests) and `npm run build` green on that commit.
 - [ ] Production env vars set (§2, production values; never the staging ones).
