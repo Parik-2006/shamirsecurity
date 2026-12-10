@@ -411,12 +411,13 @@ function CryptoTags() {
   // Only what the app really uses: Fernet (AES-128-CBC + HMAC-SHA256) for entries and the
   // local share, PBKDF2-SHA256 and HKDF-SHA256 for key derivation, Shamir 2-of-3, and HTTPS (TLS).
   const tags = [
-    { text: 'Shamir 2-of-3', x: '5%', y: '14%', delay: 0, cyan: false },
-    { text: 'HMAC-SHA256', x: '78%', y: '12%', delay: 0.5, cyan: true },
-    { text: 'PBKDF2-SHA256', x: '4%', y: '36%', delay: 2.5, cyan: false },
-    { text: 'TLS', x: '84%', y: '34%', delay: 2.0, cyan: true },
-    { text: 'Fernet · AES-128', x: '3%', y: '60%', delay: 1.0, cyan: true },
-    { text: 'HKDF-SHA256', x: '80%', y: '62%', delay: 1.5, cyan: false },
+    // Kept in the outer margins so they never sit behind the two content columns.
+    { text: 'Shamir 2-of-3', left: '1.5%', y: '16%', delay: 0, cyan: false },
+    { text: 'HMAC-SHA256', right: '1.5%', y: '16%', delay: 0.5, cyan: true },
+    { text: 'PBKDF2-SHA256', left: '1.5%', y: '42%', delay: 2.5, cyan: false },
+    { text: 'TLS', right: '1.5%', y: '42%', delay: 2.0, cyan: true },
+    { text: 'Fernet · AES-128', left: '1.5%', y: '68%', delay: 1.0, cyan: true },
+    { text: 'HKDF-SHA256', right: '1.5%', y: '68%', delay: 1.5, cyan: false },
   ];
 
   return (
@@ -433,7 +434,7 @@ function CryptoTags() {
             scale: { duration: 0.5, delay: tag.delay },
           }}
           style={{
-            position: 'fixed', left: tag.x, top: tag.y, zIndex: 2,
+            position: 'fixed', left: tag.left, right: tag.right, top: tag.y, zIndex: 2,
             pointerEvents: 'none',
             display: 'flex', alignItems: 'center', gap: 5,
             padding: '4px 9px',
@@ -543,6 +544,29 @@ function TopNav({ onNavigate }) {
     </motion.nav>
   );
 }
+
+/* ── Homepage highlights (accurate to the implementation) ───────── */
+const heroIcon = (d) => (
+  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+    strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">{d}</svg>
+);
+const HERO_POINTS = [
+  {
+    title: 'Shamir 2-of-3 Secret Sharing',
+    text: 'The vault key is split into three shares. Any two rebuild it; one alone reveals nothing.',
+    icon: heroIcon(<><circle cx="12" cy="5" r="2.5" /><circle cx="5" cy="18" r="2.5" /><circle cx="19" cy="18" r="2.5" /><path d="M10.8 7.2 6.2 15.8M13.2 7.2l4.6 8.6M7.5 18h9" /></>),
+  },
+  {
+    title: 'Encrypted password storage',
+    text: 'Every saved password is encrypted at rest with a key built from your shares.',
+    icon: heroIcon(<><rect x="4" y="11" width="16" height="10" rx="2" /><path d="M8 11V7a4 4 0 0 1 8 0v4" /><circle cx="12" cy="16" r="1.4" /></>),
+  },
+  {
+    title: 'Secure account recovery',
+    text: 'Lost your file? Google sign-in plus your authenticator code issue a new one.',
+    icon: heroIcon(<><path d="M3 12a9 9 0 1 0 3-6.7" /><path d="M3 4v5h5" /><path d="M12 8v4l3 2" /></>),
+  },
+];
 
 /* ── Site footer: what Google access is for + legal links ───── */
 function SiteFooter() {
@@ -746,63 +770,84 @@ function App() {
           <TopNav onNavigate={handleNavigate} />
 
           <main className="sv-login-main">
-          <motion.div
-            initial={{ opacity: 0, y: 28 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 0.18, duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
-            style={{
-              position: 'relative', zIndex: 10,
-              width: '100%', maxWidth: 400, padding: '0 20px',
-              display: 'flex', flexDirection: 'column', alignItems: 'center',
-            }}
-          >
-            <motion.div
-              initial={{ opacity: 0, y: -10 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: 0.25 }}
-              className="sv-login-brand"
-              style={{ textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center' }}
-            >
-              <h1 className="sv-visually-hidden">ShamirSecurity · Shamir Vault</h1>
-              {/* The logo artwork already carries "Secure multi-key secret management". */}
-              <BrandLogo width={280} priority className="sv-login-logo" />
-            </motion.div>
-
-            <CreateVaultFlow
-              username={username} setUsername={setUsername}
-              password={password} setPassword={setPassword}
-              loading={loading} error={error} success={success}
-              onCreateVault={handleCreateVault}
-              onUnlockLogin={() => setPage('normal-unlock')}
-            />
-
-            <motion.button
-              whileHover={{ scale: 1.05, color: '#5ad2be' }}
-              onClick={() => setPage('recovery-unlock')}
-              className="sv-login-recovery"
-              style={{
-                background: 'none', border: 'none',
-                color: 'rgba(90,210,190,0.6)', cursor: 'pointer',
-                fontFamily: 'var(--font-display)', fontSize: '0.8rem',
-                fontWeight: 600, letterSpacing: '0.04em', textDecoration: 'underline',
-              }}
-            >
-              Lost your local share? Try Recovery →
-            </motion.button>
-            <motion.div
-              initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 0.55 }}
-              style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 8 }}
-            >
+            <div className="sv-hero">
+              {/* ── Left: brand ── */}
               <motion.div
-                animate={{ opacity: [1, 0.4, 1], boxShadow: ['0 0 6px rgba(74,222,128,0.6)', '0 0 12px rgba(74,222,128,0.9)', '0 0 6px rgba(74,222,128,0.6)'] }}
-                transition={{ duration: 2, repeat: Infinity, ease: 'easeInOut' }}
-                style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--green)', flexShrink: 0 }}
-              />
-              <span style={{ fontSize: '0.65rem', color: 'var(--text-muted)', letterSpacing: '0.1em', textTransform: 'uppercase' }}>
-                Encrypted at rest · Shamir (2-of-3)
-              </span>
-            </motion.div>
-          </motion.div>
+                className="sv-hero-logo"
+                initial={{ opacity: 0, y: -10 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ delay: 0.2, duration: 0.5 }}
+              >
+                <h1 className="sv-visually-hidden">ShamirSecurity · Shamir Vault</h1>
+                <BrandLogo width={340} priority className="sv-login-logo" />
+              </motion.div>
+
+              <motion.div
+                className="sv-hero-copy"
+                initial={{ opacity: 0, y: 12 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ delay: 0.35, duration: 0.5 }}
+              >
+                <p className="sv-hero-lead">
+                  A password vault whose master key is split into three shares: one in your Google Drive,
+                  one on our server and one encrypted file you keep. Any two unlock your vault.
+                </p>
+                <ul className="sv-hero-points">
+                  {HERO_POINTS.map((pt) => (
+                    <li key={pt.title}>
+                      <span className="sv-hero-icon" aria-hidden="true">{pt.icon}</span>
+                      <span>
+                        <strong>{pt.title}</strong>
+                        <span>{pt.text}</span>
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </motion.div>
+
+              {/* ── Right: authentication ── */}
+              <motion.div
+                className="sv-hero-auth"
+                initial={{ opacity: 0, y: 28 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ delay: 0.18, duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
+              >
+                <CreateVaultFlow
+                  username={username} setUsername={setUsername}
+                  password={password} setPassword={setPassword}
+                  loading={loading} error={error} success={success}
+                  onCreateVault={handleCreateVault}
+                  onUnlockLogin={() => setPage('normal-unlock')}
+                />
+
+                <motion.button
+                  whileHover={{ scale: 1.05, color: '#5ad2be' }}
+                  onClick={() => setPage('recovery-unlock')}
+                  className="sv-login-recovery"
+                  style={{
+                    background: 'none', border: 'none',
+                    color: 'rgba(90,210,190,0.6)', cursor: 'pointer',
+                    fontFamily: 'var(--font-display)', fontSize: '0.8rem',
+                    fontWeight: 600, letterSpacing: '0.04em', textDecoration: 'underline',
+                  }}
+                >
+                  Lost your local share? Try Recovery →
+                </motion.button>
+                <motion.div
+                  initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 0.55 }}
+                  style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 8 }}
+                >
+                  <motion.div
+                    animate={{ opacity: [1, 0.4, 1], boxShadow: ['0 0 6px rgba(74,222,128,0.6)', '0 0 12px rgba(74,222,128,0.9)', '0 0 6px rgba(74,222,128,0.6)'] }}
+                    transition={{ duration: 2, repeat: Infinity, ease: 'easeInOut' }}
+                    style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--green)', flexShrink: 0 }}
+                  />
+                  <span style={{ fontSize: '0.65rem', color: 'var(--text-muted)', letterSpacing: '0.1em', textTransform: 'uppercase' }}>
+                    Encrypted at rest · Shamir (2-of-3)
+                  </span>
+                </motion.div>
+              </motion.div>
+            </div>
           </main>
           <SiteFooter />
         </motion.div>
