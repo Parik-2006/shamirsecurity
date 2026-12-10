@@ -84,13 +84,11 @@ export function TOTPInput({ value, onChange, onSubmit, loading }) {
   const code = (value || '').padEnd(6, ' ');
   const digits = code.split('').slice(0, 6);
 
-  // Focus the first empty input on mount or when code changes
+  // Focus the first box once, on mount of the verify step, if nothing is typed yet.
+  // Deliberately mount-only: refocusing on every keystroke would fight the user.
+  const initiallyEmpty = React.useRef(value === '');
   React.useEffect(() => {
-    const firstEmpty = digits.findIndex(d => d === ' ');
-    const activeIdx = firstEmpty === -1 ? 5 : firstEmpty;
-    // We don't auto-focus every time code changes to avoid jarring user experience,
-    // but on mount of the verify step it helps.
-    if (value === '') refs.current[0]?.focus();
+    if (initiallyEmpty.current) refs.current[0]?.focus();
   }, []);
 
   const handleChange = (idx, e) => {

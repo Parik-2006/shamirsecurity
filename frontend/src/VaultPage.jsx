@@ -203,7 +203,6 @@ export default function VaultPage({ username: propUser, vaultToken: propToken, o
 
   useEffect(() => {
     if (!username || !vaultToken) return;
-    setLoading(true);
     apiPost('/api/get_passwords', {}, { token: vaultToken })
       .then(data => {
         if (data.status === 'success') setVaultData(data.passwords);
@@ -578,7 +577,7 @@ export default function VaultPage({ username: propUser, vaultToken: propToken, o
                 gap: 20, marginTop: 20,
               }}
             >
-              {['AES-256-GCM Encrypted', 'Shamir Secret Sharing', 'Zero-Knowledge'].map((tag, i) => (
+              {['Encrypted at rest', 'Shamir Secret Sharing', '2-of-3 key split'].map((tag, i) => (
                 <div key={i} style={{
                   display: 'flex', alignItems: 'center', gap: 6,
                   fontSize: '0.65rem', color: 'var(--text-muted)',

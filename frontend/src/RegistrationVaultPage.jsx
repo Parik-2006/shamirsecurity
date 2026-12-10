@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { BrandMark } from './components/Brand';
 import { useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -94,15 +94,15 @@ export default function RegistrationVaultPage() {
 
   const [vaultData,      setVaultData]      = useState([]);
   const [error,          setError]          = useState('');
-  const [loading,        setLoading]        = useState(true);
+  const [loading,        setLoading]        = useState(Boolean(vaultToken));
   const [newService,     setNewService]     = useState('');
   const [newServiceUser, setNewServiceUser] = useState('');
   const [newPass,        setNewPass]        = useState('');
   const [addSuccess,     setAddSuccess]     = useState(false);
   const [search,         setSearch]         = useState('');
 
-  const fetchVault = () => {
-    setLoading(true);
+  // Loads entries. Callers set `loading` first when they want the spinner.
+  const fetchVault = useCallback(() => {
     apiPost('/api/get_passwords', {}, { token: vaultToken })
       .then(data => {
         if (data.status === 'success') setVaultData(data.passwords);
@@ -111,12 +111,11 @@ export default function RegistrationVaultPage() {
       })
       .catch(() => setError('Network error loading vault.'))
       .finally(() => setLoading(false));
-  };
+  }, [vaultToken]);
 
   useEffect(() => {
-    if (!vaultToken) { setLoading(false); return; }
-    fetchVault();
-  }, [username, vaultToken]);
+    if (vaultToken) fetchVault();
+  }, [username, vaultToken, fetchVault]);
 
   const handleAddPassword = async (e) => {
     e.preventDefault();

@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { FlowBrand } from '../components/Brand';
-import { useNavigate, useLocation } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { apiPost } from '../config';
 import { setVaultSession, loadPending, savePending, clearPending } from '../session';
@@ -195,7 +195,6 @@ function DownloadBackground() {
     const SWEEP_SPEED = 0.008;
 
     /* ─── DRAW LOOP ─────────────────────────── */
-    const lerp = (a, b, t) => a + (b - a) * t;
 
     const draw = () => {
       /* Deep dark base — no clearRect, use fill with very low alpha for trails */
@@ -363,10 +362,6 @@ function DownloadBackground() {
       const sweepLen = Math.max(w, h) * 1.5;
 
       // Sweep gradient fan
-      const fanGrad = ctx.createConicalGradient
-        ? null   // fallback below if not supported
-        : null;
-
       // Draw sweep as thin wedge manually
       for (let da = 0; da < Math.PI / 8; da += 0.015) {
         const ang = sweepAngle - da;
@@ -568,7 +563,7 @@ function DataStreamLines() {
     left: `${8 + i * 15}%`,
     delay: i * 0.4,
     duration: 2.5 + i * 0.3,
-    height: `${30 + Math.random() * 40}%`,
+    height: `${30 + ((i * 23) % 40)}%`,   // deterministic: no randomness during render
     gold: i % 2 === 0,
   }));
 
@@ -602,9 +597,7 @@ function DataStreamLines() {
 /* ── Main Component ─────────────────────────────────────────────── */
 export default function DownloadShare() {
   const [downloading, setDownloading] = useState(false);
-  const [downloaded, setDownloaded] = useState(false);
   const navigate = useNavigate();
-  const location = useLocation();
   // The backend redirect carries no secrets. The result (password-encrypted share3
   // + a vault session token) is collected once, by the tab that started registration,
   // using the nonce it kept in sessionStorage.
@@ -618,7 +611,11 @@ export default function DownloadShare() {
     if (localShareData || requested.current) return;
     requested.current = true;
     const pending = loadPending('registration');
-    if (!pending) { setError('Missing registration data. Please retry registration in the same browser tab.'); return; }
+    if (!pending) {
+      // One-shot (ref-guarded); the error state is final.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setError('Missing registration data. Please retry registration in the same browser tab.'); return;
+    }
     apiPost('/api/register/result', { reg_id: pending.reg_id, nonce: pending.nonce })
       .then((data) => {
         if (data.status === 'success') {
@@ -769,7 +766,7 @@ export default function DownloadShare() {
             {[
               'Required for vault unlock on any device',
               'Combined with Google Drive & Supabase shares',
-              'Never stored on our servers',
+              'Only you keep this file — we do not',
             ].map((txt, i) => (
               <motion.div
                 key={i}
@@ -809,7 +806,7 @@ export default function DownloadShare() {
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, marginTop: 18 }}>
               <div style={{ width: 5, height: 5, borderRadius: '50%', background: 'var(--green)', boxShadow: '0 0 5px rgba(74,222,128,0.55)' }} />
               <span style={{ fontSize: '0.62rem', color: 'var(--text-muted)', letterSpacing: '0.1em', textTransform: 'uppercase' }}>
-                Shamir (2-of-3) · End-to-end encrypted
+                Shamir (2-of-3) · Encrypted at rest
               </span>
             </div>
           </div>

@@ -1021,7 +1021,6 @@ const SERVICE_DOMAIN_MAP = {
   primevideo: 'primevideo.com',
   twitch: 'twitch.tv',
   vimeo: 'vimeo.com',
-  youtube: 'youtube.com',
   youtubemusic: 'music.youtube.com',
   appletv: 'tv.apple.com',
   hbomax: 'max.com',
@@ -1268,7 +1267,6 @@ function resolveDomain(name) {
 /* Build the ordered list of URLs to try for a given domain */
 function buildLogoUrls(domain) {
   if (!domain) return [];
-  const enc = encodeURIComponent(domain);
   return [
     // 1. Google favicon HD — extremely reliable
     `https://t3.gstatic.com/faviconV2?client=SOCIAL&type=FAVICON&fallback_opts=TYPE,SIZE,URL&url=https://${domain}&size=64`,
@@ -1312,8 +1310,9 @@ export function ServiceLogo({ name = '?' }) {
   const [idx,    setIdx]    = useState(0);
   const [loaded, setLoaded] = useState(false);
 
-  // Reset when name changes
-  useEffect(() => { setIdx(0); setLoaded(false); }, [name]);
+  // Reset when name changes (adjusting state during render, not in an effect)
+  const [prevName, setPrevName] = useState(name);
+  if (name !== prevName) { setPrevName(name); setIdx(0); setLoaded(false); }
 
   const allFailed = idx >= urls.length;
 
@@ -1557,7 +1556,7 @@ export function VaultPageCyberBg() {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
-    let animId, w, h, frame = 0;
+    let animId, w, h;
 
     const resize = () => {
       w = canvas.width  = window.innerWidth;
@@ -1621,7 +1620,6 @@ export function VaultPageCyberBg() {
 
     const draw = () => {
       ctx.clearRect(0, 0, w, h);
-      frame++;
 
       /* ── Dot matrix background grid ── */
       ctx.fillStyle = 'rgba(255,215,80,0.04)';

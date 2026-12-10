@@ -647,22 +647,12 @@ function App() {
   const [mfaStartAtVerify, setMfaStartAtVerify] = useState(false);
   const [stepupId, setStepupId] = useState(null);
   const [stepupParams, setStepupParams] = useState(null);
-  const [pendingUnlock, setPendingUnlock] = useState({ username: '', password: '' });
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const [vaultPage, setVaultPage] = useState(false);
-  const [localShare, setLocalShare] = useState(null);
-  const [showAbout, setShowAbout] = useState(() => { try { return !sessionStorage.getItem('about_seen'); } catch { return true; } });
-  const [registrationComplete, setRegistrationComplete] = useState(false);
-
-  // ── Persistent Unlock State ──
-  const [persistentLocalShare, setPersistentLocalShare] = useState(null);
-  const [persistentFileName, setPersistentFileName] = useState('');
-  const [persistentSessionToken, setPersistentSessionToken] = useState('');
-  const [persistentUnlockSubStep, setPersistentUnlockSubStep] = useState(0);
 
   useEffect(() => {
     if (location.pathname === '/vault' || location.pathname === '/download-share') {
@@ -672,10 +662,10 @@ function App() {
 
   useEffect(() => {
     function handleRegistrationComplete(event) {
+      if (event.origin !== window.location.origin) return;   // only our own windows
       if (event.data && (event.data.type === 'registration-complete' || event.data.type === 'registration-finish')) {
-        setRegistrationComplete(false);
         navigate(`/download-share?reg_complete=${encodeURIComponent(event.data.reg_complete)}`);
-        try { window.sessionStorage.removeItem('registration_attempted'); } catch { }
+        try { window.sessionStorage.removeItem('registration_attempted'); } catch { /* storage unavailable */ }
       }
     }
     window.addEventListener('message', handleRegistrationComplete);
@@ -684,7 +674,7 @@ function App() {
 
   const handleCreateVault = async () => {
     setError(''); setSuccess(''); setLoading(true);
-    try { window.sessionStorage.setItem('registration_attempted', '1'); } catch { }
+    try { window.sessionStorage.setItem('registration_attempted', '1'); } catch { /* storage unavailable */ }
     try {
       if (!username || !password) { setError('Please enter username and password.'); setLoading(false); return; }
       // Cold starts + Google/Supabase calls can take a while: allow 60 s.
@@ -714,17 +704,13 @@ function App() {
   const handleUnlockWithShare = (vaultToken, username, expiresIn) => {
     setVaultSession(username, vaultToken, expiresIn);
     setVaultPage(true); setCredentialsReady(true);
-    setPendingUnlock({ username: '', password: '' });
-    // Clear persistent state on success
-    setPersistentLocalShare(null); setPersistentFileName('');
-    setPersistentSessionToken(''); setPersistentUnlockSubStep(0);
   };
 
   const handleNavigate = (target) => {
     // target arrives as lowercase: 'documentation', 'verification', 'about'
     setPage(target);
     if (target === 'about') {
-      try { sessionStorage.setItem('about_seen', '1'); } catch { }
+      try { sessionStorage.setItem('about_seen', '1'); } catch { /* storage unavailable */ }
     }
   };
 
@@ -928,8 +914,6 @@ function App() {
                 setVaultPage(true);
                 setCredentialsReady(true);
                 setPendingSessionToken(null);
-                // Also reset persist unlock substep so we don't return to "Yellow" on next login
-                setPersistentUnlockSubStep(0);
               } else {
                 // If it was just a setup (no key), we go back to login/home
                 setPage('login');

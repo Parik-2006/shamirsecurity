@@ -41,6 +41,8 @@ export default function StepUpReturn({ params, onOpenVault, onHome }) {
     const pending = loadPending('stepup');
     clearPending('stepup');
     if (!pending || pending.stepup_id !== stepupId) {
+      // One-shot (ref-guarded) consumption of the pending nonce; the error state is final.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setState('error'); setMessage('This link is not valid in this browser tab.'); return;
     }
     apiPost('/api/rotate/result', { stepup_id: stepupId, nonce: pending.nonce })
