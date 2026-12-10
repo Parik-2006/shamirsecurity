@@ -1,5 +1,5 @@
 {
- "generated_from": "git show main:backend/app.py",
+ "generated_from": "git show 003188a:backend/app.py (legacy main)",
  "vaults": [
   {
    "golden_key": "19881085640378937558776115602536366010",

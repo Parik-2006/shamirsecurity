@@ -1,6 +1,6 @@
-"""Generate compatibility fixtures with the UNMODIFIED pre-fix code from `main`.
+"""Generate compatibility fixtures with the UNMODIFIED pre-fix code (legacy `main`, 003188a).
 
-Only pure functions are extracted (via ast) from `git show main:backend/app.py`,
+Only pure functions are extracted (via ast) from `git show <LEGACY_COMMIT>:backend/app.py`,
 so nothing with side effects (Supabase client, hardcoded key) is executed.
 All values are synthetic test data. Re-run:  python backend/tests/fixtures/make_legacy_fixtures.py
 """
@@ -10,12 +10,14 @@ import os
 import subprocess
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+# The last pre-fix production commit. Pinned (not `main`): after the release, `main` holds the new code.
+LEGACY_COMMIT = "003188ad61cd8e7e9a93ec9f7352b6d4b9040347"  # pragma: allowlist secret (git commit id)
 WANTED = {"make_random_shares", "recover_secret", "_lagrange_interpolate", "_extended_gcd",
           "_divmod", "derive_key", "golden_int_to_fernet", "decrypt_local_share", "encrypt_share"}
 
 
 def legacy_namespace():
-    src = subprocess.check_output(["git", "show", "main:backend/app.py"], cwd=HERE).decode()
+    src = subprocess.check_output(["git", "show", f"{LEGACY_COMMIT}:backend/app.py"], cwd=HERE).decode()
     tree = ast.parse(src)
     keep = [n for n in tree.body
             if (isinstance(n, ast.FunctionDef) and n.name in WANTED)
@@ -65,7 +67,7 @@ def main():
     except Exception:
         legacy_opens_colon = False
 
-    out = {"generated_from": "git show main:backend/app.py", "vaults": vaults,
+    out = {"generated_from": "git show 003188a:backend/app.py (legacy main)", "vaults": vaults,
            "colon_salt_local_share": colon_pkg, "legacy_parser_opens_colon_salt": legacy_opens_colon}
     with open(os.path.join(HERE, "legacy_fixtures.json"), "w") as fh:
         json.dump(out, fh, indent=1)
