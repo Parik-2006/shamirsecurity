@@ -237,22 +237,3 @@ def test_failed_registration_logs_stage_but_no_secrets(client, google, fake_db, 
 def test_noisy_loggers_are_quiet():
     for name in ("werkzeug", "httpx"):
         assert logging.getLogger(name).getEffectiveLevel() >= logging.WARNING
-
-
-def test_vercel_access_log_line_is_redacted(capsys):
-    import importlib
-    import io
-    import sys
-    import http.server
-    sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parents[2]))
-    importlib.import_module("api.index")
-    h = http.server.BaseHTTPRequestHandler.__new__(http.server.BaseHTTPRequestHandler)
-    h.client_address, h.requestline = ("127.0.0.1", 0), "GET /api/google/callback?state=S1&code=4/0SECRET HTTP/1.1"
-    h.log_date_time_string = lambda: "now"
-    old, sys.stderr = sys.stderr, io.StringIO()
-    try:
-        h.log_request(302)
-        line = sys.stderr.getvalue()
-    finally:
-        sys.stderr = old
-    assert "4/0SECRET" not in line and "S1&" not in line and "code=<redacted>" in line

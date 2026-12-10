@@ -151,6 +151,12 @@ password and the file can reach these limits.
 
 ## Residual risks (accepted or pending)
 
+- Vercel's Python runtime writes its own access line for every request, outside the app's
+  logging, so the OAuth callback URL (single-use `code` and `state`) appears in the
+  project's runtime logs. The code is useless by then: Google allows one exchange, it is
+  PKCE-bound to a verifier held only in the database, and the app has already redeemed it.
+  Logs are visible only to project members and kept ~1 hour on Hobby. The app's own logs
+  redact these parameters and no longer print Supabase request lines.
 - Existing users' secrets must be presumed exposed until containment and per-user
   key rotation are done. Rotation needs each user's participation, because only they
   hold the password, the file, the Google account and the TOTP.
