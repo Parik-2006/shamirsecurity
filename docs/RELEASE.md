@@ -9,10 +9,14 @@ Background and reasons are in [DEPLOYMENT.md](DEPLOYMENT.md) §5–§7 and [SECU
 
 ## A. Before the merge (owner actions, in this order)
 
+0. **Precondition: containment is already in place** (DEPLOYMENT §5, CONTAINMENT.md): `002_rls_lockdown.sql`
+   and `002b_storage_lockdown.sql` applied to production, and Render suspended with auto-deploy off.
+   If any of these is not done, stop here: it comes first.
 1. **Supabase (production): run `db/migrations/001_additive.sql`** in the SQL editor. It only adds
    tables, columns and functions; no data is changed or deleted. Then re-run
    `000_readonly_exposure_check.sql` (Query A) and check that `vault_accounts`, `sv_rate_limits`
-   and the new columns exist and that `anon_executable_functions` lists no `sv_` function.
+   and the new columns exist, that `anon_executable_functions` lists no `sv_` function, **and**
+   that the RLS lockdown still holds (RLS enabled, no anon/authenticated grants on the app tables).
    Do **not** run `003_legacy_secret_cleanup.sql`: that needs its own approval later.
 2. **Generate production secrets in your own terminal** and save copies in your password manager:
    ```
@@ -45,9 +49,13 @@ Background and reasons are in [DEPLOYMENT.md](DEPLOYMENT.md) §5–§7 and [SECU
    domain `shamirsecurity.vercel.app`, support and developer email. **Do not upload the logo**:
    it shows the Google Drive mark, which Google's branding rules do not allow, and with no logo
    no logo review is needed. Scopes (`openid`, `userinfo.email`, `userinfo.profile`, `drive.file`) are
-   all non-sensitive, so *Publish app → In production* needs only brand verification, not a
-   security assessment. Without publishing, only listed test users can sign in and refresh
-   tokens expire after 7 days.
+   all non-sensitive, so *Publish app → In production* needs no security assessment. Without
+   publishing, only listed test users can sign in and refresh tokens expire after 7 days.
+   Brand verification (Google showing the app name) also requires proving you own the
+   homepage domain: in [Google Search Console](https://search.google.com/search-console) add a
+   *URL-prefix* property `https://shamirsecurity.vercel.app/` and choose **HTML file**. Send me
+   the file (its name and one-line content are not secret). I add it to `frontend/public/`
+   so it ships with the release, and you click *Verify* once production is live.
 7. **Vercel → Settings → Git → Ignored Build Step**: replace the command with
    ```
    if [ "$VERCEL_GIT_COMMIT_REF" = "main" ] || [ "$VERCEL_GIT_COMMIT_REF" = "security/vercel-migration" ]; then [ -f api/index.py ] && exit 1 || exit 0; else exit 0; fi
@@ -58,9 +66,6 @@ Background and reasons are in [DEPLOYMENT.md](DEPLOYMENT.md) §5–§7 and [SECU
    deployment older than this release.
 8. Confirm **Deployment Protection** stays *Standard Protection* (previews need Vercel login;
    the production domain is public). Nothing to change.
-9. **GitHub (recommended, free):** Settings → Branches → protect `main`: require a pull request and
-   the `ci / backend` and `ci / frontend` checks to pass. Then an untested commit cannot reach `main`,
-   and so cannot reach production.
 
 ## B. The merge (Claude, after your explicit approval)
 
@@ -77,6 +82,10 @@ Background and reasons are in [DEPLOYMENT.md](DEPLOYMENT.md) §5–§7 and [SECU
    production): register → download share → unlock + TOTP → add/edit/delete an entry → sign out.
    Then one existing (legacy) account: unlock with its old `local_share.enc`, then enrol TOTP.
 5. Watch Vercel runtime logs for 48 h: 5xx, `redirect_uri_mismatch`, 429/503 spikes.
+6. **After the release is live** (owner, free): GitHub → Settings → Branches → protect `main`:
+   require a pull request and the status checks `backend` and `frontend` (workflow `ci`).
+   From then on an untested commit cannot reach `main`, and so cannot reach production.
+   (Do this *after* step 2: protection would refuse the direct fast-forward push.)
 
 ## C. Rollback (never to Render, never to `i5fe9jwf1`)
 
