@@ -74,7 +74,7 @@ Preview deployments must never touch production data or credentials.
 
 | | Production | Staging (Preview) |
 |---|---|---|
-| Supabase | existing project | a **second free project** (check the free active-project limit of the owning account; pause it when idle). Bootstrap: run `db/test/supabase_stub.sql`, then `001`, `002`, `002b` |
+| Supabase | existing project | a **second free project** (check the free active-project limit of the owning account; pause it when idle). Bootstrap: run `db/staging/staging_bootstrap.sql`, then `001`, `002`, `002b` (the `db/test` stub is for local Postgres only) |
 | Supabase key | `sb_secret_…` of production | `sb_secret_…` of staging |
 | `JWT_SECRET` / `DATA_ENCRYPTION_KEY` | production values | separate values |
 | Google OAuth | existing client | a **staging OAuth client** in the same Google Cloud project, with only the preview redirect URIs; still "Testing" mode with the test account added as a test user |

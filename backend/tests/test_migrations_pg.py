@@ -304,3 +304,20 @@ def test_000_counts_query_runs_on_any_legacy_column_set(conn):
               "ALTER TABLE public.recovery_sessions DROP COLUMN share1_temp")
     counts = json.loads(conn.execute(_query("as legacy_data_counts;")).fetchone()[0])
     assert counts["pending_rows_with_golden_key"] == 0 and counts["recovery_rows_with_share1"] == 0
+
+
+def test_staging_bootstrap_then_migrations_gives_a_locked_working_schema(server):
+    """db/staging/staging_bootstrap.sql on a Supabase-like empty database (roles and
+    storage exist, no app tables), followed by 001 / 002 / 002b."""
+    name = "t_staging_bootstrap"
+    with psycopg.connect(server.get_uri(), autocommit=True) as admin:
+        admin.execute(f'DROP DATABASE IF EXISTS "{name}"')
+        admin.execute(f'CREATE DATABASE "{name}"')
+    with psycopg.connect(server.get_uri(name), autocommit=True) as c:
+        stub = open(STUB, encoding="utf-8").read()
+        run(c, stub[:stub.index("-- Legacy tables")])          # roles, default privileges, storage only
+        run(c, open(os.path.join(REPO, "db", "staging", "staging_bootstrap.sql"), encoding="utf-8").read())
+        assert c.execute("SELECT count(*) FROM pg_policies WHERE schemaname='public'").fetchone()[0] == 0
+        apply_all(c)
+        assert_locked(c)
+        assert_service_role_works(c)
