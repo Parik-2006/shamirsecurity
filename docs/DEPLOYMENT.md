@@ -130,6 +130,11 @@ uses the **staging** project (§4a), never production.
 - [ ] Preview tests §4.6 all pass on the exact commit being promoted.
 - [ ] `python -m pytest` green (including the Postgres migration tests) and `npm run build` green on that commit.
 - [ ] Production env vars set (§2, production values; never the staging ones).
+- [ ] Remove the legacy Production vars from the original project **before** promoting:
+      `GOOGLE_REDIRECT_URI` (if set, the app uses it instead of `<FRONTEND_URL>/api/google/callback`,
+      so a stale Render value would break sign-in), `VITE_API_URL` (would point the browser at Render),
+      and the unused `SUPABASE_KEY`, `FLASK_SECRET_KEY`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`,
+      `GOOGLE_CREDENTIALS_B64`. Every var must target one environment only (no shared Preview/Production).
 - [ ] Production redirect URIs added to the **existing** OAuth client.
 - [ ] Merge `security/vercel-migration` → `main` *(approval)*, then **promote** the tested
       deployment *(approval)*. Smoke test: `/api/health`, then a throwaway register + unlock.
