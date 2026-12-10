@@ -45,7 +45,7 @@ const TOTP_COPY = {
   points: [
     { icon: 'phone', title: '6-digit code, renewed every 30 s', text: 'Open Google Authenticator (or another TOTP app) and enter the current ShamirSecurity code.' },
     { icon: 'google', title: 'No authenticator yet?', text: 'Use the QR setup link. You confirm with Google first, then still verify a code from the app.' },
-    { icon: 'recover', title: 'Lost your authenticator?', text: 'Google sign-in alone never opens the vault, and Recovery also asks for this code. Contact support.' },
+    { icon: 'recover', title: 'Lost your authenticator?', text: 'There is no self-service reset: Google sign-in alone never opens the vault, and Recovery also needs this code.' },
   ],
 };
 
@@ -64,9 +64,10 @@ export default function NormalUnlockFlow({ username, password, onUnlock, onBack,
   const fileInputRef = useRef(null);
 
   const [fileError, setFileError] = useState('');
+  const [shareRejected, setShareRejected] = useState(false);
   const readFile = (file) => {
     if (!file) return;
-    setError(''); setFileError('');
+    setError(''); setFileError(''); setShareRejected(false);
     if (file.size === 0 || file.size > MAX_SHARE_BYTES) {
       setLocalShare(null); setFileName(file.name);
       setFileError(file.size === 0 ? 'This file is empty.' : 'This file is too large to be a share file.');
@@ -84,7 +85,7 @@ export default function NormalUnlockFlow({ username, password, onUnlock, onBack,
   };
 
   const handleVerifyShare = async () => {
-    setError(''); setLoading(true);
+    setError(''); setShareRejected(false); setLoading(true);
     try {
       if (!localShare) { setError('Please upload your local_share.enc file.'); return; }
       const data = await apiPost('/api/unlock/verify-share', { username, password, local_share: localShare });
@@ -97,6 +98,9 @@ export default function NormalUnlockFlow({ username, password, onUnlock, onBack,
             ? 'Share verified ✓ — Security update: please re-enrol your authenticator with "Need to setup QR code?" below (your old QR code may have been exposed; you will confirm with Google).'
             : 'Share verified ✓ — Enter your Google Authenticator code.');
       } else {
+        // Only a server rejection of the file/password marks the file as not accepted;
+        // rate limits and network problems are shown as plain errors.
+        setShareRejected(data.code === 'UNLOCK_FAILED');
         setError(data.message || 'Share verification failed.');
       }
     } catch { setError('Network error. Please try again.'); }
@@ -118,7 +122,7 @@ export default function NormalUnlockFlow({ username, password, onUnlock, onBack,
   };
 
   const copy = step === 0 ? UPLOAD_COPY : TOTP_COPY;
-  const zoneState = dragOver ? 'drag' : fileError ? 'invalid' : localShare ? (error ? 'invalid' : 'selected') : 'idle';
+  const zoneState = dragOver ? 'drag' : fileError ? 'invalid' : localShare ? (shareRejected ? 'invalid' : 'selected') : 'idle';
 
   return (
     <AuthPage>

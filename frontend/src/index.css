@@ -475,23 +475,26 @@ html, body {
   .sv-vault-title { font-size: 1rem !important; }
   .sv-vault-main { padding: 84px 16px 40px; }
 }
+/* Phones: brand on the first row, status / user / sign-out on a second row (nothing hidden). */
 @media (max-width: 560px) {
-  .sv-vault-nav { height: 58px; gap: 8px; }
-  .sv-vault-brand { gap: 8px; }
+  .sv-vault-nav { height: auto; flex-wrap: wrap; row-gap: 6px; padding: 8px 14px 10px; }
+  .sv-vault-brand { gap: 8px; width: 100%; }
   .sv-vault-mark { width: 42px !important; height: 42px !important; }
-  .sv-vault-label, .sv-vault-secured { display: none !important; }
-  .sv-vault-actions { gap: 8px; }
-  .sv-vault-user { max-width: 96px; padding: 5px 8px !important; }
-  .sv-vault-main { padding-top: 76px; }
+  .sv-vault-actions { width: 100%; gap: 8px; flex-shrink: 1; min-width: 0; }
+  .sv-vault-user { flex: 1 1 auto; min-width: 0; max-width: none; padding: 5px 8px !important; }
+  .sv-vault-main { padding-top: 126px; }
 }
 @media (max-width: 400px) {
-  .sv-vault-title { font-size: 0.86rem !important; letter-spacing: 0.02em !important; }
-  .sv-vault-mark { width: 36px !important; height: 36px !important; }
-  .sv-vault-signout-text { display: none; }
-  .sv-vault-user { max-width: 72px; }
+  .sv-vault-title { font-size: 0.9rem !important; letter-spacing: 0.02em !important; }
+  .sv-vault-mark { width: 38px !important; height: 38px !important; }
+  .sv-vault-secured { padding: 5px 9px !important; }
+  .sv-vault-main { padding-top: 120px; }
 }
-@media (max-width: 340px) {
-  .sv-vault-user { display: none; }
+
+/* Authenticator setup on phones: Back joins the flow (no overlap) and long steps scroll instead of being clipped. */
+@media (max-width: 560px) {
+  .sv-mfa-page { flex-direction: column !important; justify-content: flex-start !important; overflow: visible !important; padding: 12px 0 24px; }
+  .sv-mfa-back { position: relative !important; top: auto !important; left: auto !important; align-self: flex-start; margin: 0 0 12px 16px; }
 }
 
 /* ── Share download page (after registration) ───────────────────────── */

@@ -277,6 +277,7 @@ export default function TOTPSetup({ onBack, onComplete, sessionToken, initialSte
       animate={{ opacity: 1, scale: 1 }}
       exit={{ opacity: 0, scale: 1.03 }}
       transition={{ duration: 0.4, ease: 'anticipate' }}
+      className="sv-mfa-page"
       style={{
         minHeight: '100vh', minWidth: '100vw', width: '100%',
         background: 'var(--bg-base)', position: 'absolute',
@@ -294,6 +295,7 @@ export default function TOTPSetup({ onBack, onComplete, sessionToken, initialSte
 
       <button
         onClick={onBack}
+        className="sv-mfa-back"
         style={{
           position: 'fixed', top: 24, left: 24, zIndex: 20,
           background: 'rgba(13,16,20,0.9)', color: 'var(--gold)',
