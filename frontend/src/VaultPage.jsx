@@ -235,7 +235,7 @@ export default function VaultPage({ username: propUser, vaultToken: propToken, o
         @keyframes rowIn { from{opacity:0;transform:translateX(-6px)} to{opacity:1;transform:translateX(0)} }
         .vault-row:hover td { background: rgba(255,215,80,0.03) !important; }
         .vault-row td { transition: background 0.15s; }
-        @media(max-width:768px){ .vault-stats{grid-template-columns:1fr !important} .vault-main-pad{padding:16px !important} }
+        @media(max-width:768px){ .vault-stats{grid-template-columns:1fr !important} }
       `}</style>
 
       <VaultPageCyberBg />
@@ -243,37 +243,40 @@ export default function VaultPage({ username: propUser, vaultToken: propToken, o
       <div style={{ position: 'relative', zIndex: 1, minHeight: '100vh' }}>
 
         {/* ── Navbar ── */}
-        <nav style={{
-          position: 'fixed', top: 0, left: 0, right: 0, height: 58,
+        <nav className="sv-vault-nav" aria-label="Vault" style={{
+          position: 'fixed', top: 0, left: 0, right: 0,
           background: 'rgba(10,12,16,0.92)',
           backdropFilter: 'blur(20px) saturate(1.5)',
           borderBottom: '1px solid rgba(255,215,80,0.1)',
           display: 'flex', alignItems: 'center',
           justifyContent: 'space-between',
-          padding: '0 28px', zIndex: 100,
+          zIndex: 100,
         }}>
           {/* Brand */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <BrandMark size={32} />
-            <span style={{
+          <div className="sv-vault-brand">
+            <BrandMark size={64} className="sv-vault-mark" />
+            <span className="sv-vault-title" style={{
               fontFamily: 'var(--font-display)', fontWeight: 800,
               fontSize: '1rem', color: 'var(--gold)', letterSpacing: '0.05em',
             }}>
               ShamirSecurity
             </span>
-            <span style={{
-              fontSize: '0.62rem', color: 'rgba(255,215,80,0.4)',
-              letterSpacing: '0.12em', textTransform: 'uppercase',
-              marginLeft: 4, paddingTop: 2,
+            <span className="sv-vault-label" style={{
+              fontFamily: 'var(--font-mono)', fontSize: '0.6rem',
+              color: 'rgba(255,215,80,0.5)', letterSpacing: '0.12em',
+              textTransform: 'uppercase',
+              padding: '2px 8px', borderRadius: 4,
+              background: 'rgba(255,215,80,0.07)',
+              border: '1px solid rgba(255,215,80,0.18)',
             }}>
-              / Vault
+              Vault
             </span>
           </div>
 
           {/* Right side */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+          <div className="sv-vault-actions">
             {/* Live status indicator */}
-            <div style={{
+            <div className="sv-vault-secured" style={{
               display: 'flex', alignItems: 'center', gap: 6,
               padding: '5px 12px', borderRadius: 20,
               background: 'rgba(62,207,142,0.08)',
@@ -291,18 +294,19 @@ export default function VaultPage({ username: propUser, vaultToken: propToken, o
               </span>
             </div>
 
-            <div style={{
+            <div className="sv-vault-user" style={{
               fontSize: '0.8rem', color: 'var(--text-muted)',
               padding: '5px 12px', borderRadius: 8,
               background: 'rgba(255,255,255,0.03)',
               border: '1px solid var(--border-subtle)',
             }}>
-              <span style={{ color: 'var(--text-muted)' }}>Signed in as </span>
+              <span className="sv-vault-user-prefix" style={{ color: 'var(--text-muted)' }}>Signed in as </span>
               <span style={{ color: 'var(--gold)', fontWeight: 700 }}>{username}</span>
             </div>
 
             <button
               onClick={onLogout}
+              aria-label="Sign out"
               style={{
                 display: 'flex', alignItems: 'center', gap: 7,
                 padding: '7px 14px', borderRadius: 8,
@@ -315,13 +319,13 @@ export default function VaultPage({ username: propUser, vaultToken: propToken, o
               onMouseEnter={e => { e.currentTarget.style.background = 'rgba(255,215,80,0.08)'; e.currentTarget.style.color = 'var(--gold)'; }}
               onMouseLeave={e => { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.color = 'rgba(255,215,80,0.7)'; }}
             >
-              <LogOutIcon /> Sign out
+              <LogOutIcon /> <span className="sv-vault-signout-text">Sign out</span>
             </button>
           </div>
         </nav>
 
         {/* ── Main content ── */}
-        <main style={{ paddingTop: 82, paddingBottom: 48, maxWidth: 1100, margin: '0 auto', padding: '82px 32px 48px' }} className="vault-main-pad">
+        <main className="sv-vault-main">
 
           {/* Page header */}
           <motion.div

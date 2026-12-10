@@ -30,17 +30,18 @@ export function BrandLogo({ width = 360, priority = false, className, style }) {
 }
 
 /** Square emblem for navigation bars, cards and small placements. */
-export function BrandMark({ size = 32, style, alt = '' }) {
+export function BrandMark({ size = 32, style, alt = '', className }) {
   return (
     <img
       src={size <= 32 ? '/brand/emblem-64.webp' : '/brand/emblem-128.webp'}
       srcSet="/brand/emblem-64.webp 64w, /brand/emblem-128.webp 128w, /brand/emblem-256.webp 256w"
-      sizes={`${size}px`}
+      sizes={className ? '(max-width: 560px) 44px, 64px' : `${size}px`}
       width={size}
       height={size}
       alt={alt}
       aria-hidden={alt ? undefined : true}
       decoding="async"
+      className={className}
       style={{ display: 'block', width: size, height: size, objectFit: 'contain', flexShrink: 0, ...style }}
       draggable={false}
     />

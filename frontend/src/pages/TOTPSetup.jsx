@@ -139,7 +139,7 @@ export function TOTPInput({ value, onChange, onSubmit, loading }) {
   };
 
   return (
-    <div style={{ display: 'flex', gap: 10, justifyContent: 'center' }} onPaste={handlePaste}>
+    <div className="sv-otp" role="group" aria-label="6-digit authenticator code" onPaste={handlePaste}>
       {digits.map((digit, i) => (
         <input
           key={i}
@@ -153,13 +153,13 @@ export function TOTPInput({ value, onChange, onSubmit, loading }) {
           onKeyDown={e => handleKeyDown(i, e)}
           onFocus={e => e.target.select()}
           disabled={loading}
+          className="sv-otp-box"
+          aria-label={`Digit ${i + 1}`}
           style={{
-            width: 48, height: 56, textAlign: 'center',
-            fontSize: 24, fontWeight: 700, fontFamily: 'monospace',
             background: 'rgba(13,16,20,0.9)',
             border: `1.5px solid ${digit !== ' ' ? 'rgba(90,210,190,0.7)' : 'rgba(90,210,190,0.18)'}`,
             borderRadius: 12, color: '#5ad2be',
-            outline: 'none', transition: 'all 0.2s cubic-bezier(0.4, 0, 0.2, 1)',
+            transition: 'all 0.2s cubic-bezier(0.4, 0, 0.2, 1)',
             boxShadow: digit !== ' ' ? '0 0 12px rgba(90,210,190,0.1)' : 'none',
           }}
         />

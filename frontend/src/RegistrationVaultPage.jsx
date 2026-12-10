@@ -154,7 +154,6 @@ export default function RegistrationVaultPage() {
         .reg-row td { transition: background 0.15s; }
         @media(max-width:860px){
           .reg-form-grid{grid-template-columns:1fr !important}
-          .vault-main-reg{padding:16px !important}
         }
       `}</style>
 
@@ -163,18 +162,18 @@ export default function RegistrationVaultPage() {
       <div style={{ position: 'relative', zIndex: 1, minHeight: '100vh' }}>
 
         {/* ── Navbar ── */}
-        <nav style={{
-          position: 'fixed', top: 0, left: 0, right: 0, height: 58,
+        <nav className="sv-vault-nav" aria-label="Vault" style={{
+          position: 'fixed', top: 0, left: 0, right: 0,
           background: 'rgba(10,12,16,0.92)',
           backdropFilter: 'blur(20px) saturate(1.5)',
           borderBottom: '1px solid rgba(255,215,80,0.1)',
           display: 'flex', alignItems: 'center',
           justifyContent: 'space-between',
-          padding: '0 28px', zIndex: 100,
+          zIndex: 100,
         }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <BrandMark size={32} />
-            <span style={{
+          <div className="sv-vault-brand">
+            <BrandMark size={64} className="sv-vault-mark" />
+            <span className="sv-vault-title" style={{
               fontFamily: 'var(--font-display)', fontWeight: 800,
               fontSize: '1rem', color: 'var(--gold)', letterSpacing: '0.05em',
             }}>
@@ -182,10 +181,10 @@ export default function RegistrationVaultPage() {
             </span>
 
             {/* Registration badge */}
-            <span style={{
+            <span className="sv-vault-label" style={{
               fontFamily: 'var(--font-mono)', fontSize: '0.6rem',
               color: 'rgba(255,215,80,0.5)', letterSpacing: '0.12em',
-              textTransform: 'uppercase', marginLeft: 4,
+              textTransform: 'uppercase',
               padding: '2px 8px', borderRadius: 4,
               background: 'rgba(255,215,80,0.07)',
               border: '1px solid rgba(255,215,80,0.18)',
@@ -194,8 +193,8 @@ export default function RegistrationVaultPage() {
             </span>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-            <div style={{
+          <div className="sv-vault-actions">
+            <div className="sv-vault-user" style={{
               fontSize: '0.8rem', color: 'var(--text-muted)',
               padding: '5px 12px', borderRadius: 8,
               background: 'rgba(255,255,255,0.03)',
@@ -206,6 +205,7 @@ export default function RegistrationVaultPage() {
 
             <button
               onClick={handleLogout}
+              aria-label="Log out"
               style={{
                 display: 'flex', alignItems: 'center', gap: 7,
                 padding: '7px 14px', borderRadius: 8,
@@ -218,15 +218,14 @@ export default function RegistrationVaultPage() {
               onMouseEnter={e => { e.currentTarget.style.background = 'rgba(255,215,80,0.08)'; e.currentTarget.style.color = 'var(--gold)'; }}
               onMouseLeave={e => { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.color = 'rgba(255,215,80,0.7)'; }}
             >
-              <LogOutIcon /> Logout
+              <LogOutIcon /> <span className="sv-vault-signout-text">Logout</span>
             </button>
           </div>
         </nav>
 
         {/* ── Main ── */}
         <main
-          className="vault-main-reg"
-          style={{ paddingTop: 82, paddingBottom: 48, maxWidth: 1100, margin: '0 auto', padding: '82px 32px 48px' }}
+          className="sv-vault-main"
         >
 
           {/* Page header */}

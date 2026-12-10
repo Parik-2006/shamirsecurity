@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { FlowBrand } from '../components/Brand';
+import AuthLayout, { AuthPage } from '../components/AuthLayout';
 import { motion, AnimatePresence } from 'framer-motion';
 import { TOTPInput } from '../pages/TOTPSetup';
 
@@ -43,46 +43,46 @@ const ShieldIcon = () => (
   </svg>
 );
 
+const STEP_LABELS = ['Authenticate', 'Code + Password', 'Download Share', 'Open Vault'];
+
 function StepBar({ step }) {
-  const labels = ['Authenticate', 'Code + Password', 'Download Share', 'Open Vault'];
   return (
-    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', marginBottom: 28, gap: 0 }}>
-      {labels.map((label, i) => {
+    <ol className="sv-steps" aria-label="Recovery progress">
+      {STEP_LABELS.map((label, i) => {
         const done   = step > i;
         const active = step === i;
-        const color  = done ? '#3ecf8e' : active ? '#5ad2be' : 'rgba(255,255,255,0.2)';
+        const color  = done ? '#3ecf8e' : active ? '#5ad2be' : 'rgba(255,255,255,0.28)';
         return (
-          <React.Fragment key={i}>
-            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 5 }}>
-              <div style={{
-                width: 28, height: 28, borderRadius: '50%',
-                border: `2px solid ${color}`,
-                background: done ? 'rgba(62,207,142,0.15)' : active ? 'rgba(90,210,190,0.12)' : 'transparent',
-                display: 'flex', alignItems: 'center', justifyContent: 'center',
-                color, fontSize: 12, fontWeight: 700, transition: 'all 0.3s',
-              }}>
-                {done ? '✓' : i + 1}
-              </div>
-              <span style={{
-                fontSize: 9, color, letterSpacing: '0.04em',
-                whiteSpace: 'nowrap', textAlign: 'center', maxWidth: 60, lineHeight: 1.3,
-              }}>
-                {label}
-              </span>
-            </div>
-            {i < labels.length - 1 && (
-              <div style={{
-                width: 24, height: 1.5, flexShrink: 0, marginBottom: 18,
-                background: step > i ? '#3ecf8e' : 'rgba(255,255,255,0.1)',
-                transition: 'background 0.4s',
-              }} />
-            )}
-          </React.Fragment>
+          <li
+            key={label}
+            className="sv-step"
+            aria-current={active ? 'step' : undefined}
+            style={{
+              '--c': color,
+              '--bg': done ? 'rgba(62,207,142,0.15)' : active ? 'rgba(90,210,190,0.12)' : 'transparent',
+              '--line': step >= i ? '#3ecf8e' : 'rgba(255,255,255,0.1)',
+            }}
+          >
+            <span className="sv-step-dot" aria-hidden="true">{done ? '✓' : i + 1}</span>
+            <span className="sv-step-label">
+              {label}<span className="sv-visually-hidden">{done ? ' (done)' : active ? ' (current)' : ''}</span>
+            </span>
+          </li>
         );
       })}
-    </div>
+    </ol>
   );
 }
+
+const RECOVERY_COPY = {
+  lead: 'Lost your local_share.enc file? Recovery rebuilds your vault key from the other two shares, '
+    + 'the copy in your Google Drive and the one on our server, and gives you a new share file.',
+  points: [
+    { icon: 'google', title: 'Confirm with Google', text: 'Sign in with the Google account that created the vault, so its Drive share can be read.' },
+    { icon: 'phone', title: 'Authenticator code still required', text: 'Google sign-in alone never opens the vault: your 6-digit TOTP code must also be correct.' },
+    { icon: 'file', title: 'Download a new share file', text: 'Protect it with a new password. Your old file, if found, keeps working with its old password.' },
+  ],
+};
 
 const RECOVERY_ERRORS = {
   GOOGLE_DENIED: 'Google sign-in was cancelled.',
@@ -221,74 +221,37 @@ export default function RecoveryUnlockFlow({ username: propUsername, onUnlock, o
   };
 
   return (
-    <div style={{
-      minHeight: '100vh', width: '100%',
-      background: 'var(--bg-base)',
-      display: 'flex', alignItems: 'center', justifyContent: 'center',
-      padding: '32px 20px',
-    }}>
-      <motion.div
-        initial={{ opacity: 0, y: 20 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.4 }}
-        style={{ width: '100%', maxWidth: 500 }}
-      >
-        <FlowBrand />
-        {/* Back — only on steps 0 and 1 */}
-        {step <= 1 && (
+    <AuthPage>
+      <AuthLayout heading="Recover your vault" lead={RECOVERY_COPY.lead} points={RECOVERY_COPY.points}>
+        {/* Back — only on steps 0 and 1; a placeholder keeps the card in place afterwards */}
+        {step <= 1 ? (
           <button
+            className="sv-btn sv-btn-ghost sv-auth-back"
             onClick={step === 0 ? onBack : () => { setStep(0); setTotpCode(''); setError(''); }}
-            style={{
-              display: 'flex', alignItems: 'center', gap: 8,
-              background: 'transparent', border: 'none',
-              color: 'var(--text-muted)', cursor: 'pointer',
-              fontFamily: 'var(--font-mono)', fontSize: 13,
-              marginBottom: 24, padding: '6px 0',
-            }}
           >
             <ArrowLeftIcon />
             {step === 0 ? 'Back to login' : 'Cancel recovery'}
           </button>
+        ) : (
+          <div className="sv-auth-back" aria-hidden="true" style={{ visibility: 'hidden' }}>&nbsp;</div>
         )}
 
-        {/* Header */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 14, marginBottom: 28 }}>
-          <div style={{
-            width: 48, height: 48, borderRadius: 14,
-            background: 'rgba(90,210,190,0.1)',
-            border: '1px solid rgba(90,210,190,0.3)',
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
-            color: '#5ad2be', flexShrink: 0,
-          }}>
-            <ShieldIcon />
-          </div>
-          <div>
-            <h2 style={{
-              fontFamily: 'var(--font-display)', fontWeight: 800,
-              fontSize: '1.5rem', color: 'var(--text-primary)', margin: 0,
-            }}>
-              Recover Your Vault
-            </h2>
-            <p style={{ margin: '4px 0 0', fontSize: 12, color: 'var(--text-muted)' }}>
-              Lost your local share · Google OAuth + TOTP verification
-            </p>
-          </div>
-        </div>
+        <div className="sv-card sv-auth-card" style={{ border: '1px solid rgba(90,210,190,0.15)' }}>
+          <div className="sv-auth-card-accent" style={{ background: 'linear-gradient(90deg, transparent, rgba(90,210,190,0.55), transparent)' }} />
 
-        {/* Card */}
-        <div style={{
-          background: 'rgba(19,22,27,0.92)',
-          border: '1px solid rgba(90,210,190,0.15)',
-          borderRadius: 20,
-          padding: '32px 28px',
-          backdropFilter: 'blur(24px)',
-          boxShadow: '0 8px 48px rgba(0,0,0,0.6)',
-          position: 'relative', overflow: 'hidden',
-        }}>
-          <div style={{
-            position: 'absolute', top: 0, left: 0, right: 0, height: 2,
-            background: 'linear-gradient(90deg, transparent, rgba(90,210,190,0.55), transparent)',
-          }} />
+          <div className="sv-auth-title">
+            <div style={{
+              width: 40, height: 40, borderRadius: 12, flexShrink: 0,
+              background: 'rgba(90,210,190,0.1)', border: '1px solid rgba(90,210,190,0.3)',
+              display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#5ad2be',
+            }}>
+              <ShieldIcon />
+            </div>
+            <div>
+              <h2>Recover Your Vault</h2>
+              <p>Google sign-in + authenticator code</p>
+            </div>
+          </div>
 
           <StepBar step={step} />
 
@@ -301,7 +264,7 @@ export default function RecoveryUnlockFlow({ username: propUsername, onUnlock, o
                 transition={{ duration: 0.25 }}
               >
                 <div style={{
-                  padding: '14px 16px', marginBottom: 22,
+                  padding: '12px 14px', marginBottom: 16,
                   background: 'rgba(90,210,190,0.05)', border: '1px solid rgba(90,210,190,0.18)',
                   borderRadius: 10, fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.6,
                 }}>
@@ -309,11 +272,13 @@ export default function RecoveryUnlockFlow({ username: propUsername, onUnlock, o
                   Your Share 1 will be fetched from Google Drive automatically.
                 </div>
 
-                <div style={{ marginBottom: 20 }}>
-                  <label className="sv-label">Username</label>
+                <div style={{ marginBottom: 16 }}>
+                  <label className="sv-label" htmlFor="sv-recovery-user">Username</label>
                   <input
+                    id="sv-recovery-user"
                     className="sv-input"
                     type="text"
+                    autoComplete="username"
                     placeholder="your_username"
                     value={inputUser}
                     onChange={e => setInputUser(e.target.value)}
@@ -326,7 +291,7 @@ export default function RecoveryUnlockFlow({ username: propUsername, onUnlock, o
                   onClick={handleInit}
                   disabled={loading || !inputUser.trim()}
                   style={{
-                    width: '100%', height: 52,
+                    width: '100%', height: 48,
                     display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 12,
                     background: 'rgba(90,210,190,0.1)', border: '1.5px solid rgba(90,210,190,0.4)',
                     borderRadius: 12, cursor: (loading || !inputUser.trim()) ? 'not-allowed' : 'pointer',
@@ -351,8 +316,8 @@ export default function RecoveryUnlockFlow({ username: propUsername, onUnlock, o
               >
                 {/* Google verified badge */}
                 <div style={{
-                  display: 'flex', alignItems: 'center', gap: 10, marginBottom: 26,
-                  padding: '10px 14px',
+                  display: 'flex', alignItems: 'center', gap: 10, marginBottom: 14,
+                  padding: '8px 12px',
                   background: 'rgba(62,207,142,0.07)', border: '1px solid rgba(62,207,142,0.2)',
                   borderRadius: 10,
                 }}>
@@ -366,8 +331,8 @@ export default function RecoveryUnlockFlow({ username: propUsername, onUnlock, o
                   </div>
                 </div>
 
-                <div style={{ textAlign: 'center', marginBottom: 20 }}>
-                  <p style={{ color: 'var(--text-secondary)', fontSize: 15, margin: '0 0 6px' }}>
+                <div style={{ textAlign: 'center', marginBottom: 12 }}>
+                  <p style={{ color: 'var(--text-secondary)', fontSize: 14, margin: '0 0 4px' }}>
                     Enter your <span style={{ color: 'var(--gold)', fontWeight: 700 }}>Google Authenticator</span> code
                   </p>
                   <p style={{ color: 'var(--text-muted)', fontSize: 11, margin: 0 }}>
@@ -375,7 +340,7 @@ export default function RecoveryUnlockFlow({ username: propUsername, onUnlock, o
                   </p>
                 </div>
 
-                <div style={{ marginBottom: 22 }}>
+                <div style={{ marginBottom: 16 }}>
                   <TOTPInput
                     value={totpCode}
                     onChange={setTotpCode}
@@ -384,25 +349,25 @@ export default function RecoveryUnlockFlow({ username: propUsername, onUnlock, o
                   />
                 </div>
 
-                <p style={{ color: 'var(--text-secondary)', fontSize: 13, margin: '0 0 10px' }}>
+                <p style={{ color: 'var(--text-secondary)', fontSize: 13, margin: '0 0 8px' }}>
                   Choose a password for your new <strong style={{ color: 'var(--gold)' }}>local_share.enc</strong>
                 </p>
                 <input
-                  type="password" autoComplete="new-password" placeholder="New password (min 8 characters)"
+                  type="password" autoComplete="new-password" placeholder="New password (min 8 characters)" aria-label="New share-file password"
                   value={newPw} onChange={e => setNewPw(e.target.value)}
                   className="sv-input" style={{ width: '100%', marginBottom: 10 }}
                 />
                 <input
-                  type="password" autoComplete="new-password" placeholder="Confirm password"
+                  type="password" autoComplete="new-password" placeholder="Confirm password" aria-label="Confirm share-file password"
                   value={newPw2} onChange={e => setNewPw2(e.target.value)}
-                  className="sv-input" style={{ width: '100%', marginBottom: 22 }}
+                  className="sv-input" style={{ width: '100%', marginBottom: 16 }}
                 />
 
                 <button
                   onClick={handleTOTP}
                   disabled={loading || totpCode.replace(/\s/g, '').length < 6}
                   style={{
-                    width: '100%', height: 52,
+                    width: '100%', height: 48,
                     display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10,
                     background: totpCode.replace(/\s/g, '').length === 6
                       ? 'linear-gradient(135deg, #5ad2be, #26a89a)'
@@ -433,10 +398,10 @@ export default function RecoveryUnlockFlow({ username: propUsername, onUnlock, o
                   animate={{ scale: [1, 1.06, 1] }}
                   transition={{ duration: 2, repeat: Infinity, ease: 'easeInOut' }}
                   style={{
-                    width: 72, height: 72, borderRadius: '50%',
+                    width: 60, height: 60, borderRadius: '50%',
                     background: 'rgba(90,210,190,0.12)', border: '2px solid rgba(90,210,190,0.5)',
                     display: 'flex', alignItems: 'center', justifyContent: 'center',
-                    margin: '0 auto 18px', color: '#5ad2be',
+                    margin: '0 auto 12px', color: '#5ad2be',
                   }}
                 >
                   <DownloadIcon />
@@ -445,7 +410,7 @@ export default function RecoveryUnlockFlow({ username: propUsername, onUnlock, o
                 <h3 style={{ fontFamily: 'var(--font-display)', fontSize: 20, color: '#5ad2be', margin: '0 0 10px' }}>
                   Vault Reconstructed!
                 </h3>
-                <p style={{ color: 'var(--text-secondary)', fontSize: 13, lineHeight: 1.7, marginBottom: 28 }}>
+                <p style={{ color: 'var(--text-secondary)', fontSize: 13, lineHeight: 1.6, marginBottom: 18 }}>
                   Download your new <strong style={{ color: 'var(--gold)' }}>local_share.enc</strong>.
                   <br />Use it with the password you just chose for future unlocks.
                   <br /><span style={{ color: 'var(--text-muted)', fontSize: 12 }}>Your previous share file (if you still have it) keeps working with its old password.</span>
@@ -454,7 +419,7 @@ export default function RecoveryUnlockFlow({ username: propUsername, onUnlock, o
                 <button
                   onClick={handleDownload}
                   style={{
-                    width: '100%', padding: '18px 24px', marginBottom: 16,
+                    width: '100%', padding: '14px 20px', marginBottom: 12,
                     display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 12,
                     background: downloaded ? 'rgba(62,207,142,0.1)' : 'rgba(90,210,190,0.1)',
                     border: `1.5px solid ${downloaded ? 'rgba(62,207,142,0.5)' : 'rgba(90,210,190,0.45)'}`,
@@ -478,7 +443,7 @@ export default function RecoveryUnlockFlow({ username: propUsername, onUnlock, o
                       initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
                       onClick={handleOpenVault}
                       style={{
-                        width: '100%', height: 52,
+                        width: '100%', height: 48,
                         display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10,
                         background: 'var(--gold)', border: 'none', borderRadius: 12,
                         cursor: 'pointer', color: '#0d0f12',
@@ -504,7 +469,8 @@ export default function RecoveryUnlockFlow({ username: propUsername, onUnlock, o
                 exit={{ opacity: 0, height: 0 }}
                 transition={{ duration: 0.2 }}
                 className="sv-alert sv-alert-error"
-                style={{ marginTop: 18 }}
+                role="alert"
+                style={{ marginTop: 14 }}
               >
                 <span>⚠</span><span>{error}</span>
               </motion.div>
@@ -512,14 +478,8 @@ export default function RecoveryUnlockFlow({ username: propUsername, onUnlock, o
           </AnimatePresence>
         </div>
 
-        {/* Footer */}
-        <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: 6, marginTop: 16 }}>
-          <div style={{ width: 5, height: 5, borderRadius: '50%', background: '#5ad2be', opacity: 0.6 }} />
-          <span style={{ fontSize: 10, color: 'var(--text-muted)', letterSpacing: '0.1em', textTransform: 'uppercase' }}>
-            Shamir 2-of-3 · Share reconstruction · TOTP verified
-          </span>
-        </div>
-      </motion.div>
-    </div>
+        <div className="sv-auth-note">Shamir 2-of-3 · Share reconstruction · TOTP verified</div>
+      </AuthLayout>
+    </AuthPage>
   );
 }

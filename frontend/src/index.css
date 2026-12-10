@@ -365,6 +365,157 @@ html, body {
   .sv-login .site-footer p { max-width: 1000px; margin-bottom: 3px; }
 }
 
+/* ── Authentication pages (unlock, TOTP, recovery): same two columns ───────
+   No top navigation here; the right column holds a Back link and the page's card. */
+.sv-auth-page {
+  position: relative;
+  width: 100%;
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: clamp(14px, 3dvh, 32px) 0;
+  background: var(--bg-base);
+}
+.sv-auth-page .sv-hero-auth { max-width: 440px; align-items: stretch; }
+.sv-auth-back {
+  align-self: flex-start;
+  display: inline-flex; align-items: center; gap: 8px;
+  margin-bottom: clamp(8px, 1.4dvh, 14px);
+  padding: 6px 12px !important;
+  font-size: 13px !important;
+}
+.sv-auth-card {
+  width: 100%;
+  position: relative;
+  overflow: hidden;
+  padding: clamp(18px, 3dvh, 28px) clamp(18px, 2.2vw, 28px) !important;
+}
+.sv-auth-card-accent { position: absolute; top: 0; left: 0; right: 0; height: 2px; }
+.sv-auth-title { display: flex; align-items: center; gap: 12px; margin-bottom: clamp(12px, 2dvh, 20px); }
+.sv-auth-title h2 { font-family: var(--font-display); font-size: 1.3rem; font-weight: 800; margin: 0; line-height: 1.15; }
+.sv-auth-title p { margin: 3px 0 0; font-size: 12px; color: var(--text-muted); }
+.sv-auth-note { margin-top: clamp(8px, 1.4dvh, 12px); text-align: center; font-size: 10px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--text-muted); }
+
+/* Share-file drop zone states */
+.sv-dropzone {
+  border: 2px dashed var(--border-default);
+  border-radius: var(--radius-md);
+  padding: clamp(18px, 3.6dvh, 32px) 20px;
+  text-align: center;
+  cursor: pointer;
+  background: var(--bg-elevated);
+  transition: border-color 0.2s, background 0.2s;
+  margin-bottom: clamp(12px, 2dvh, 18px);
+}
+.sv-dropzone:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px; }
+.sv-dropzone[data-state="drag"] { border-color: var(--gold); background: rgba(255,215,80,0.05); }
+.sv-dropzone[data-state="selected"] { border-color: var(--success); background: rgba(62,207,142,0.05); }
+.sv-dropzone[data-state="invalid"] { border-color: var(--danger); background: rgba(244,107,107,0.05); }
+
+/* Six-digit code boxes: shared by unlock, recovery and authenticator setup */
+.sv-otp { display: flex; gap: clamp(6px, 1.8vw, 10px); justify-content: center; }
+.sv-otp-box {
+  width: clamp(38px, 11.5vw, 48px);
+  height: clamp(46px, 6.6dvh, 54px);
+  min-width: 0;
+  text-align: center;
+  font-size: clamp(20px, 5.5vw, 24px);
+  font-weight: 700;
+  font-family: monospace;
+  padding: 0;
+}
+.sv-otp-box:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+
+/* Recovery progress: four equal columns, connectors between the circles */
+.sv-steps { list-style: none; margin: 0 0 clamp(12px, 2.2dvh, 22px); padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.sv-step { position: relative; display: flex; flex-direction: column; align-items: center; gap: 5px; text-align: center; color: var(--c); }
+.sv-step-dot {
+  position: relative; z-index: 1;
+  width: 26px; height: 26px; border-radius: 50%;
+  border: 2px solid var(--c); background: var(--bg);
+  display: flex; align-items: center; justify-content: center;
+  font-size: 12px; font-weight: 700; transition: all 0.3s;
+}
+.sv-step-label { font-size: 10px; line-height: 1.25; letter-spacing: 0.03em; padding: 0 2px; hyphens: auto; }
+@media (max-width: 400px) { .sv-step-label { font-size: 9px; letter-spacing: 0; } }
+.sv-step + .sv-step::before {
+  content: ''; position: absolute; top: 12px; height: 1.5px;
+  left: calc(-50% + 17px); right: calc(50% + 17px);
+  background: var(--line); transition: background 0.4s;
+}
+
+@media (max-width: 900px) {
+  .sv-auth-page { align-items: flex-start; }
+  .sv-auth-page .sv-hero { max-width: 460px; row-gap: 14px; }
+  .sv-auth-page .sv-login-logo { width: clamp(110px, 18dvh, 180px) !important; }
+}
+@media (max-height: 740px) and (min-width: 561px) {
+  .sv-auth-page { padding: 10px 0; }
+  .sv-auth-page .sv-login-logo { width: clamp(130px, 28dvh, 320px) !important; }
+  .sv-auth-title { margin-bottom: 10px; }
+}
+
+/* ── Vault dashboard navigation (VaultPage, RegistrationVaultPage) ─────── */
+.sv-vault-nav { height: 78px; padding: 0 clamp(14px, 3vw, 32px); gap: 12px; }
+.sv-vault-brand { display: flex; align-items: center; gap: 12px; min-width: 0; overflow: hidden; }
+.sv-vault-mark { width: 64px !important; height: 64px !important; }
+.sv-vault-title { font-size: 1.12rem !important; line-height: 1; white-space: nowrap; }
+.sv-vault-label { white-space: nowrap; line-height: 1.4; }
+.sv-vault-actions { display: flex; align-items: center; gap: 12px; flex-shrink: 0; }
+.sv-vault-user { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 260px; }
+.sv-vault-main { max-width: 1100px; margin: 0 auto; padding: 102px 32px 48px; }
+@media (max-width: 900px) {
+  .sv-vault-user-prefix { display: none; }
+}
+@media (max-width: 768px) {
+  .sv-vault-nav { height: 64px; }
+  .sv-vault-mark { width: 48px !important; height: 48px !important; }
+  .sv-vault-title { font-size: 1rem !important; }
+  .sv-vault-main { padding: 84px 16px 40px; }
+}
+@media (max-width: 560px) {
+  .sv-vault-nav { height: 58px; gap: 8px; }
+  .sv-vault-brand { gap: 8px; }
+  .sv-vault-mark { width: 42px !important; height: 42px !important; }
+  .sv-vault-label, .sv-vault-secured { display: none !important; }
+  .sv-vault-actions { gap: 8px; }
+  .sv-vault-user { max-width: 96px; padding: 5px 8px !important; }
+  .sv-vault-main { padding-top: 76px; }
+}
+@media (max-width: 400px) {
+  .sv-vault-title { font-size: 0.86rem !important; letter-spacing: 0.02em !important; }
+  .sv-vault-mark { width: 36px !important; height: 36px !important; }
+  .sv-vault-signout-text { display: none; }
+  .sv-vault-user { max-width: 72px; }
+}
+@media (max-width: 340px) {
+  .sv-vault-user { display: none; }
+}
+
+/* ── Share download page (after registration) ───────────────────────── */
+.sv-download-head {
+  position: relative; z-index: 10;
+  width: min(920px, calc(100vw - 32px));
+  display: flex; align-items: center; gap: 16px;
+  margin-bottom: clamp(10px, 2dvh, 18px);
+}
+.sv-download-head h1 { font-family: var(--font-display); font-size: clamp(1.2rem, 2.4vw, 1.55rem); font-weight: 800; margin: 0 0 4px; color: var(--text-primary); }
+.sv-download-head p { margin: 0; font-size: 0.8rem; line-height: 1.5; color: var(--text-secondary); max-width: 720px; }
+.sv-download-mark { width: 52px !important; height: 52px !important; }
+.sv-share-head { display: flex; align-items: center; gap: 14px; margin-bottom: clamp(10px, 1.8dvh, 16px); }
+.sv-share-head h2 { font-family: var(--font-display); font-size: 1.15rem; font-weight: 700; color: var(--text-primary); margin: 0 0 6px; }
+.sv-share-tags { display: flex; flex-wrap: wrap; gap: 6px; }
+.sv-share-icon {
+  flex-shrink: 0; width: 48px; height: 48px; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+}
+@media (max-width: 560px) {
+  .sv-download-head { align-items: flex-start; gap: 12px; }
+  .sv-download-mark { width: 40px !important; height: 40px !important; }
+}
+
 /* Narrow desktops: the side margins are too small for the floating labels. */
 @media (max-width: 1180px) {
   .sv-crypto-tag { display: none !important; }

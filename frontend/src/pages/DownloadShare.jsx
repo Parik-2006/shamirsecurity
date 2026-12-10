@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { FlowBrand } from '../components/Brand';
+import { BrandMark } from '../components/Brand';
 import { useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { apiPost } from '../config';
@@ -653,8 +653,11 @@ export default function DownloadShare() {
       position: 'relative', minHeight: '100vh', width: '100%',
       background: 'var(--bg-base)',
       display: 'flex', alignItems: 'center', justifyContent: 'center',
-      overflow: 'hidden', padding: '32px 20px',
-    }}>
+      overflow: 'hidden', padding: 'clamp(14px, 3dvh, 28px) 16px',
+      flexDirection: 'column',
+    }}
+      className="sv-download-page"
+    >
 
       {/* ── Layer 0: Canvas (hex grid, columns, rings, arcs, particles, radar) ── */}
       <DownloadBackground />
@@ -668,24 +671,32 @@ export default function DownloadShare() {
       {/* ── Layer 3: Vertical data stream lines ── */}
       <DataStreamLines />
 
-      {/* ── Layer 4: Two-column card grid ── */}
-      <div style={{
-        position: 'relative', zIndex: 10,
-        display: 'grid',
-        gridTemplateColumns: '1fr 1fr',
-        gap: 24,
-        width: '100%',
-        maxWidth: 960,
-        alignItems: 'stretch',
-      }}
+      {/* ── Layer 4: heading + two-column card grid ── */}
+      <motion.header
+        initial={{ opacity: 0, y: -10 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.45 }}
+        className="sv-download-head"
+      >
+        <BrandMark size={52} className="sv-download-mark" />
+        <div>
+          <h1>Save your recovery shares</h1>
+          <p>
+            Your vault key was split into three shares; any two rebuild it. One is held on our server.
+            Download your local share below, then check that your Drive share exists.
+          </p>
+        </div>
+      </motion.header>
+
+      <div
         className="download-grid"
         style={{
           position: 'relative',
           zIndex: 10,
           display: 'grid',
           gridTemplateColumns: '1fr 1fr',
-          gap: 24,
-          width: 'min(960px, calc(100vw - 48px))',
+          gap: 'clamp(14px, 2vw, 24px)',
+          width: 'min(920px, calc(100vw - 32px))',
           alignItems: 'stretch',
           margin: '0 auto',
         }}
@@ -700,7 +711,7 @@ export default function DownloadShare() {
             background: 'rgba(19,22,27,0.88)',
             border: '1px solid rgba(255,215,80,0.15)',
             borderRadius: 20,
-            padding: '40px 36px',
+            padding: 'clamp(18px, 3dvh, 28px) clamp(18px, 2.4vw, 28px)',
             backdropFilter: 'blur(26px)',
             boxShadow: '0 8px 56px rgba(0,0,0,0.65), 0 0 0 1px rgba(255,215,80,0.04) inset',
             display: 'flex', flexDirection: 'column',
@@ -713,67 +724,67 @@ export default function DownloadShare() {
             background: 'linear-gradient(90deg, transparent, rgba(255,215,80,0.6), transparent)',
           }} />
 
-          <FlowBrand style={{ marginBottom: 18 }} />
           {/* Header */}
-          <div style={{ textAlign: 'center', marginBottom: 28 }}>
+          <div className="sv-share-head">
             <motion.div
               initial={{ scale: 0.7, opacity: 0 }}
               animate={{ scale: 1, opacity: 1 }}
               transition={{ delay: 0.15, type: 'spring', stiffness: 220, damping: 18 }}
+              className="sv-share-icon"
               style={{
-                width: 64, height: 64, borderRadius: '50%',
                 background: 'rgba(255,215,80,0.09)',
                 border: '1px solid rgba(255,215,80,0.28)',
-                display: 'flex', alignItems: 'center', justifyContent: 'center',
-                margin: '0 auto 18px', color: 'var(--gold)',
+                color: 'var(--gold)',
                 boxShadow: '0 0 28px rgba(255,215,80,0.15)',
               }}
             >
-              <ShieldIcon size={30} />
+              <ShieldIcon size={24} />
             </motion.div>
-            <h2 style={{ fontFamily: 'var(--font-display)', fontSize: '1.4rem', fontWeight: 700, color: 'var(--text-primary)', marginBottom: 10 }}>
-              Save Your Recovery Share
-            </h2>
-            {username && (
-              <span className="sv-badge sv-badge-gold" style={{ fontSize: '0.7rem' }}>{username}</span>
-            )}
+            <div>
+              <h2>Local Recovery Share</h2>
+              <div className="sv-share-tags">
+                <span className="sv-badge sv-badge-gold" style={{ fontSize: '0.66rem' }}>Share 3 of 3</span>
+                {username && <span className="sv-badge sv-badge-gold" style={{ fontSize: '0.66rem' }}>{username}</span>}
+              </div>
+            </div>
           </div>
 
           {/* Warning box */}
           <div style={{
             background: 'rgba(255,215,80,0.055)', border: '1px solid rgba(255,215,80,0.2)',
-            borderRadius: 'var(--radius-lg)', padding: '16px 18px', marginBottom: 20,
+            borderRadius: 'var(--radius-lg)', padding: '12px 14px', marginBottom: 14,
           }}>
             <div style={{ display: 'flex', gap: 12, alignItems: 'flex-start' }}>
               <span style={{ color: 'var(--gold)', flexShrink: 0, marginTop: 2 }}>
                 <AlertTriangleIcon size={16} />
               </span>
               <div>
-                <p style={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--gold)', marginBottom: 7 }}>
-                  Critical: Keep this file safe
+                <p style={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--gold)', marginBottom: 5 }}>
+                  Keep this file safe
                 </p>
-                <p style={{ fontSize: '0.79rem', color: 'var(--text-secondary)', lineHeight: 1.65 }}>
-                  <code style={{ background: 'var(--bg-elevated)', padding: '1px 6px', borderRadius: 4, color: 'var(--gold)', fontSize: '0.77rem' }}>local_share.enc</code>
-                  {' '}is your personal cryptographic share — required every time you unlock your vault.
-                  Without it, vault access is permanently lost. Store it in a secure location.
+                <p style={{ fontSize: '0.77rem', color: 'var(--text-secondary)', lineHeight: 1.55 }}>
+                  <code style={{ background: 'var(--bg-elevated)', padding: '1px 6px', borderRadius: 4, color: 'var(--gold)', fontSize: '0.75rem' }}>local_share.enc</code>
+                  {' '}is encrypted with your password. Normal unlock uses it with your password and
+                  authenticator code. If you lose it, Recovery can issue a new one, but only after
+                  Google sign-in to the same account <em>and</em> a valid authenticator code.
                 </p>
               </div>
             </div>
           </div>
 
           {/* Bullet points */}
-          <div style={{ marginBottom: 28, display: 'flex', flexDirection: 'column', gap: 9 }}>
+          <div style={{ marginBottom: 16, display: 'flex', flexDirection: 'column', gap: 7 }}>
             {[
-              'Required for vault unlock on any device',
-              'Combined with Google Drive & Supabase shares',
-              'Only you keep this file — we do not',
+              'Password-encrypted: useless without your password',
+              'Used with the server share for normal unlock (2 of 3)',
+              'Our copy is erased once your browser collects it',
             ].map((txt, i) => (
               <motion.div
                 key={i}
                 initial={{ opacity: 0, x: -10 }}
                 animate={{ opacity: 1, x: 0 }}
                 transition={{ delay: 0.3 + i * 0.08 }}
-                style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: '0.8rem', color: 'var(--text-secondary)' }}
+                style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: '0.78rem', color: 'var(--text-secondary)' }}
               >
                 <div style={{ width: 5, height: 5, borderRadius: '50%', background: 'var(--gold)', flexShrink: 0, opacity: 0.55, boxShadow: '0 0 4px rgba(255,215,80,0.4)' }} />
                 {txt}
@@ -796,17 +807,17 @@ export default function DownloadShare() {
                 className="sv-btn sv-btn-primary sv-btn-full"
                 onClick={handleDownload}
                 disabled={downloading}
-                style={{ height: 52, fontSize: '0.93rem', gap: 10 }}
+                style={{ height: 48, fontSize: '0.93rem', gap: 10 }}
               >
                 {downloading ? <span className="sv-spinner" /> : <DownloadIcon size={18} />}
                 {downloading ? 'Preparing…' : 'Download local_share.enc'}
               </motion.button>
             )}
 
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, marginTop: 18 }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, marginTop: 12 }}>
               <div style={{ width: 5, height: 5, borderRadius: '50%', background: 'var(--green)', boxShadow: '0 0 5px rgba(74,222,128,0.55)' }} />
               <span style={{ fontSize: '0.62rem', color: 'var(--text-muted)', letterSpacing: '0.1em', textTransform: 'uppercase' }}>
-                Shamir (2-of-3) · Encrypted at rest
+                Shamir 2-of-3 · Password-encrypted file
               </span>
             </div>
           </div>
@@ -821,7 +832,7 @@ export default function DownloadShare() {
             background: 'rgba(16,26,28,0.9)',
             border: '1px solid rgba(90,210,190,0.18)',
             borderRadius: 20,
-            padding: '40px 36px',
+            padding: 'clamp(18px, 3dvh, 28px) clamp(18px, 2.4vw, 28px)',
             backdropFilter: 'blur(26px)',
             boxShadow: '0 8px 56px rgba(0,0,0,0.6), 0 0 0 1px rgba(90,210,190,0.04) inset',
             display: 'flex', flexDirection: 'column',
@@ -835,25 +846,23 @@ export default function DownloadShare() {
           }} />
 
           {/* Header */}
-          <div style={{ textAlign: 'center', marginBottom: 28 }}>
+          <div className="sv-share-head">
             <motion.div
               initial={{ scale: 0.7, opacity: 0 }}
               animate={{ scale: 1, opacity: 1 }}
               transition={{ delay: 0.22, type: 'spring', stiffness: 220, damping: 18 }}
+              className="sv-share-icon"
               style={{
-                width: 64, height: 64, borderRadius: '50%',
                 background: 'rgba(90,210,190,0.08)',
                 border: '1px solid rgba(90,210,190,0.25)',
-                display: 'flex', alignItems: 'center', justifyContent: 'center',
-                margin: '0 auto 18px',
                 boxShadow: '0 0 28px rgba(90,210,190,0.12)',
               }}
             >
-              <DriveIcon size={30} />
+              <DriveIcon size={24} />
             </motion.div>
-            <h2 style={{ fontFamily: 'var(--font-display)', fontSize: '1.4rem', fontWeight: 700, color: 'var(--text-primary)', marginBottom: 10 }}>
-              Google Drive Share
-            </h2>
+            <div>
+            <h2>Google Drive Share</h2>
+            <div className="sv-share-tags">
             <span style={{
               display: 'inline-flex', alignItems: 'center', gap: 5,
               padding: '4px 10px', borderRadius: 99,
@@ -863,37 +872,40 @@ export default function DownloadShare() {
             }}>
               Share 1 of 3
             </span>
+            </div>
+            </div>
           </div>
 
           {/* Info box */}
           <div style={{
             background: 'rgba(90,210,190,0.055)', border: '1px solid rgba(90,210,190,0.18)',
-            borderRadius: 'var(--radius-lg)', padding: '16px 18px', marginBottom: 20,
+            borderRadius: 'var(--radius-lg)', padding: '12px 14px', marginBottom: 14,
           }}>
-            <p style={{ fontSize: '0.82rem', fontWeight: 600, color: 'rgba(60,200,180,0.9)', marginBottom: 7 }}>
-              Automatically saved to your Drive
+            <p style={{ fontSize: '0.82rem', fontWeight: 600, color: 'rgba(60,200,180,0.9)', marginBottom: 5 }}>
+              Saved to your Google Drive
             </p>
-            <p style={{ fontSize: '0.79rem', color: 'var(--text-secondary)', lineHeight: 1.65 }}>
-              During Google OAuth registration, <strong style={{ color: 'rgba(60,200,180,0.8)' }}>Share 1</strong> was
-              automatically stored in your Google Drive. This is your cloud cryptographic fragment —
-              combined with your local share and the server share to reconstruct the vault key.
+            <p style={{ fontSize: '0.77rem', color: 'var(--text-secondary)', lineHeight: 1.55 }}>
+              During registration, <strong style={{ color: 'rgba(60,200,180,0.8)' }}>Share 1</strong> was saved
+              as <code style={{ fontSize: '0.72rem' }}>{username ? `${username}_share1.txt` : 'username_share1.txt'}</code>.
+              Unlike your local file it is not password-encrypted, but one share alone reveals nothing.
+              Recovery uses it with the server share, and still requires your authenticator code.
             </p>
           </div>
 
           {/* Checklist */}
-          <div style={{ marginBottom: 28, display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div style={{ marginBottom: 16, display: 'flex', flexDirection: 'column', gap: 7 }}>
             {[
-              { text: 'Stored automatically via Google OAuth', done: true },
-              { text: 'Encrypted — unreadable without other shares', done: true },
-              { text: 'Verify it exists in your Google Drive', done: false },
-              { text: 'Do not delete or move this file', done: false },
+              { text: 'Saved by ShamirSecurity after Google sign-in', done: true },
+              { text: 'Needs a second share: 2 of 3 rebuild the key', done: true },
+              { text: 'Check that it exists in your Google Drive', done: false },
+              { text: 'Do not delete or rename it: recovery looks it up by name', done: false },
             ].map((item, i) => (
               <motion.div
                 key={i}
                 initial={{ opacity: 0, x: 10 }}
                 animate={{ opacity: 1, x: 0 }}
                 transition={{ delay: 0.38 + i * 0.07 }}
-                style={{ display: 'flex', alignItems: 'flex-start', gap: 10, fontSize: '0.8rem' }}
+                style={{ display: 'flex', alignItems: 'flex-start', gap: 10, fontSize: '0.78rem' }}
               >
                 <span style={{ color: item.done ? 'rgba(90,210,190,0.8)' : 'rgba(255,215,80,0.6)', flexShrink: 0, marginTop: 1 }}>
                   {item.done ? <CheckCircleIcon size={14} /> : <AlertTriangleIcon size={14} />}
@@ -918,7 +930,7 @@ export default function DownloadShare() {
               whileTap={{ scale: 0.98 }}
               style={{
                 display: 'flex', alignItems: 'center', justifyContent: 'center',
-                gap: 10, height: 52, width: '100%',
+                gap: 10, height: 48, width: '100%',
                 background: 'rgba(90,210,190,0.1)', border: '1px solid rgba(90,210,190,0.3)',
                 borderRadius: 'var(--radius-md)', color: 'rgba(90,210,190,0.9)',
                 fontFamily: 'var(--font-display)', fontSize: '0.9rem', fontWeight: 600,
@@ -929,10 +941,10 @@ export default function DownloadShare() {
               Open Google Drive
             </motion.a>
 
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, marginTop: 18 }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, marginTop: 12 }}>
               <div style={{ width: 5, height: 5, borderRadius: '50%', background: 'rgba(90,210,190,0.8)', boxShadow: '0 0 5px rgba(90,210,190,0.55)' }} />
               <span style={{ fontSize: '0.62rem', color: 'var(--text-muted)', letterSpacing: '0.1em', textTransform: 'uppercase' }}>
-                Cloud share · Auto-synced
+                Cloud share · Your Google Drive
               </span>
             </div>
           </div>
@@ -945,11 +957,8 @@ export default function DownloadShare() {
           box-sizing: border-box;
         }
         @media (max-width: 720px) {
-          .download-grid {
-            grid-template-columns: 1fr !important;
-            max-height: calc(100vh - 32px);
-            overflow-y: auto;
-          }
+          .download-grid { grid-template-columns: 1fr !important; }
+          .sv-download-page { justify-content: flex-start !important; }
         }
       `}</style>
     </div>

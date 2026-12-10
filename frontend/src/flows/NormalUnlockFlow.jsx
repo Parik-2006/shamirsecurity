@@ -1,5 +1,5 @@
 import React, { useState, useRef } from 'react';
-import { FlowBrand } from '../components/Brand';
+import AuthLayout, { AuthPage } from '../components/AuthLayout';
 import { motion, AnimatePresence } from 'framer-motion';
 import { TOTPInput } from '../pages/TOTPSetup';
 
@@ -30,6 +30,27 @@ const CheckIcon = () => (
   </svg>
 );
 
+const UPLOAD_COPY = {
+  lead: 'Unlocking needs two of your three shares: the local_share.enc file you saved at registration '
+    + 'and the share held on our server. Your password decrypts the file during unlock.',
+  points: [
+    { icon: 'file', title: 'Your local share', text: 'Upload local_share.enc. It is decrypted with your password and checked against your account.' },
+    { icon: 'shares', title: 'Two of three shares', text: 'The file and the server share rebuild the vault key; either one alone reveals nothing.' },
+    { icon: 'phone', title: 'Then your authenticator', text: 'After the file is verified, a 6-digit authenticator code completes the unlock.' },
+  ],
+};
+const TOTP_COPY = {
+  lead: 'Your share file is verified. The second factor is a time-based code from your authenticator app: '
+    + 'the vault opens only when both are correct.',
+  points: [
+    { icon: 'phone', title: '6-digit code, renewed every 30 s', text: 'Open Google Authenticator (or another TOTP app) and enter the current ShamirSecurity code.' },
+    { icon: 'google', title: 'No authenticator yet?', text: 'Use the QR setup link. You confirm with Google first, then still verify a code from the app.' },
+    { icon: 'recover', title: 'Lost your authenticator?', text: 'Google sign-in alone never opens the vault, and Recovery also asks for this code. Contact support.' },
+  ],
+};
+
+const MAX_SHARE_BYTES = 64 * 1024;
+
 export default function NormalUnlockFlow({ username, password, onUnlock, onBack, onGoToSetupMFA }) {
   const [step, setStep] = useState(0); // 0: upload, 1: totp
   const [localShare, setLocalShare] = useState(null);
@@ -42,10 +63,23 @@ export default function NormalUnlockFlow({ username, password, onUnlock, onBack,
   const [info, setInfo] = useState('');
   const fileInputRef = useRef(null);
 
+  const [fileError, setFileError] = useState('');
   const readFile = (file) => {
     if (!file) return;
+    setError(''); setFileError('');
+    if (file.size === 0 || file.size > MAX_SHARE_BYTES) {
+      setLocalShare(null); setFileName(file.name);
+      setFileError(file.size === 0 ? 'This file is empty.' : 'This file is too large to be a share file.');
+      return;
+    }
     const reader = new FileReader();
-    reader.onload = (evt) => { setLocalShare(evt.target.result.trim()); setFileName(file.name); };
+    reader.onload = (evt) => {
+      const text = evt.target.result.trim();
+      setFileName(file.name);
+      if (!text) { setLocalShare(null); setFileError('This file is empty.'); return; }
+      setLocalShare(text);
+    };
+    reader.onerror = () => { setLocalShare(null); setFileError('The file could not be read.'); };
     reader.readAsText(file);
   };
 
@@ -83,92 +117,103 @@ export default function NormalUnlockFlow({ username, password, onUnlock, onBack,
     finally { setLoading(false); }
   };
 
+  const copy = step === 0 ? UPLOAD_COPY : TOTP_COPY;
+  const zoneState = dragOver ? 'drag' : fileError ? 'invalid' : localShare ? (error ? 'invalid' : 'selected') : 'idle';
+
   return (
-    <div className="sv-page" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-      <motion.div initial={{ opacity: 0, y: 24 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.42 }} style={{ width: '100%', maxWidth: 540, padding: '0 24px' }}>
-        <button className="sv-btn sv-btn-ghost" onClick={step === 0 ? onBack : () => setStep(0)} style={{ marginBottom: 28, padding: '8px 14px', fontSize: 13 }}>
-          <ArrowLeftIcon /> Back
+    <AuthPage>
+      <AuthLayout heading="Unlock your vault" lead={copy.lead} points={copy.points}>
+        <button className="sv-btn sv-btn-ghost sv-auth-back" onClick={step === 0 ? onBack : () => { setStep(0); setTotpCode(''); setError(''); }}>
+          <ArrowLeftIcon /> {step === 0 ? 'Back to login' : 'Back'}
         </button>
 
-        <FlowBrand />
-        <div className="sv-card" style={{ padding: '36px 32px', position: 'relative' }}>
-          <div style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 2, background: 'linear-gradient(90deg, transparent, rgba(255,215,80,0.5), transparent)' }} />
-          
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 24 }}>
-            <div style={{ color: 'var(--gold)' }}><ShieldKeyIcon /></div>
-            <h2 style={{ fontFamily: 'var(--font-display)', fontSize: 22, fontWeight: 800 }}>Unlock Vault</h2>
+        <div className="sv-card sv-auth-card">
+          <div className="sv-auth-card-accent" style={{ background: 'linear-gradient(90deg, transparent, rgba(255,215,80,0.5), transparent)' }} />
+
+          <div className="sv-auth-title">
+            <div style={{ color: 'var(--gold)', display: 'flex' }}><ShieldKeyIcon /></div>
+            <div>
+              <h2>Unlock Vault</h2>
+              <p>{step === 0 ? 'Step 1 of 2 · local share file' : 'Step 2 of 2 · authenticator code'}</p>
+            </div>
           </div>
 
           <AnimatePresence mode="wait">
             {step === 0 ? (
               <motion.div key="upload" initial={{ opacity: 0, x: -20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 20 }}>
                 <div
+                  className="sv-dropzone"
+                  data-state={zoneState}
+                  role="button"
+                  tabIndex={0}
+                  aria-label="Choose your local_share.enc file"
+                  aria-describedby="sv-drop-status"
                   onClick={() => fileInputRef.current?.click()}
+                  onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fileInputRef.current?.click(); } }}
                   onDragOver={e => { e.preventDefault(); setDragOver(true); }}
                   onDragLeave={() => setDragOver(false)}
                   onDrop={e => { e.preventDefault(); setDragOver(false); readFile(e.dataTransfer.files[0]); }}
-                  style={{
-                    border: `2px dashed ${dragOver ? 'var(--gold)' : localShare ? 'var(--success)' : 'var(--border-default)'}`,
-                    borderRadius: 'var(--radius-md)', padding: '36px 24px', textAlign: 'center', cursor: 'pointer',
-                    background: dragOver ? 'rgba(255,215,80,0.05)' : localShare ? 'rgba(62,207,142,0.05)' : 'var(--bg-elevated)',
-                    transition: 'all 0.2s', marginBottom: 20,
-                  }}
                 >
-                  <input ref={fileInputRef} type="file" accept=".enc,.txt" onChange={e => readFile(e.target.files[0])} style={{ display: 'none' }} />
-                  <div style={{ color: localShare ? 'var(--success)' : 'var(--text-muted)', marginBottom: 10, display: 'flex', justifyContent: 'center' }}><UploadIcon /></div>
-                  {localShare ? (
-                    <div>
-                      <div style={{ color: 'var(--success)', fontSize: 13, fontWeight: 600 }}>File loaded ✓</div>
-                      <div style={{ color: 'var(--text-muted)', fontSize: 12 }}>{fileName}</div>
-                    </div>
-                  ) : (
-                    <div>
-                      <div style={{ color: 'var(--text-secondary)', fontSize: 14 }}>Drop your file here, or <span style={{ color: 'var(--gold)' }}>browse</span></div>
-                      <div style={{ color: 'var(--text-muted)', fontSize: 12 }}>.enc or .txt · local_share.enc</div>
-                    </div>
-                  )}
+                  <input ref={fileInputRef} type="file" accept=".enc,.txt" onChange={e => { readFile(e.target.files[0]); e.target.value = ''; }} style={{ display: 'none' }} />
+                  <div style={{ color: zoneState === 'invalid' ? 'var(--danger)' : localShare ? 'var(--success)' : 'var(--text-muted)', marginBottom: 8, display: 'flex', justifyContent: 'center' }}>
+                    {localShare && zoneState === 'selected' ? <CheckIcon /> : <UploadIcon />}
+                  </div>
+                  <div id="sv-drop-status" aria-live="polite">
+                    {fileError ? (
+                      <>
+                        <div style={{ color: 'var(--danger)', fontSize: 13, fontWeight: 600 }}>{fileError}</div>
+                        <div style={{ color: 'var(--text-muted)', fontSize: 12 }}>{fileName} · choose another file</div>
+                      </>
+                    ) : localShare ? (
+                      <>
+                        <div style={{ color: zoneState === 'invalid' ? 'var(--danger)' : 'var(--success)', fontSize: 13, fontWeight: 600 }}>
+                          {zoneState === 'invalid' ? 'Not accepted — check the file and password' : 'File selected ✓'}
+                        </div>
+                        <div style={{ color: 'var(--text-muted)', fontSize: 12, overflowWrap: 'anywhere' }}>{fileName} · click to change</div>
+                      </>
+                    ) : (
+                      <>
+                        <div style={{ color: 'var(--text-secondary)', fontSize: 14 }}>Drop your file here, or <span style={{ color: 'var(--gold)' }}>browse</span></div>
+                        <div style={{ color: 'var(--text-muted)', fontSize: 12 }}>.enc or .txt · local_share.enc</div>
+                      </>
+                    )}
+                  </div>
                 </div>
-                <button className="sv-btn sv-btn-primary sv-btn-full" onClick={handleVerifyShare} disabled={loading || !localShare}>
-                  {loading ? <span className="sv-spinner" /> : 'Verify Share'}
+                <button className="sv-btn sv-btn-primary sv-btn-full" onClick={handleVerifyShare} disabled={loading || !localShare} aria-busy={loading}>
+                  {loading ? <><span className="sv-spinner" /> Verifying…</> : 'Verify Share'}
                 </button>
               </motion.div>
             ) : (
               <motion.div key="totp" initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -20 }}>
-                {info && <div className="sv-alert sv-alert-success" style={{ marginBottom: 20 }}>{info}</div>}
-                
-                <div style={{ textAlign: 'center', marginBottom: 24 }}>
-                  <div style={{ 
-                    padding: '14px', background: 'rgba(255,215,80,0.05)', border: '1px solid rgba(255,215,80,0.25)', 
-                    borderRadius: '12px', marginBottom: '24px', fontSize: '13px', color: 'var(--text-secondary)', 
-                    textAlign: 'left', display: 'flex', alignItems: 'flex-start', gap: '12px' 
-                  }}>
-                    <span style={{ fontSize: '18px', lineHeight: 1 }}>⚠</span>
-                    <div style={{ lineHeight: 1.5 }}>
-                      You must install the <strong style={{ color: 'var(--gold)' }}>Google Authenticator app</strong> on your phone (iOS/Android) to get this code. <span style={{ color: 'var(--text-muted)' }}>If you lose access to your app, you will need to use the Recovery flow.</span>
-                    </div>
-                  </div>
+                {info && <div className="sv-alert sv-alert-success" style={{ marginBottom: 14, fontSize: 12.5 }}>{info}</div>}
 
-                  <p style={{ color: 'var(--text-secondary)', fontSize: 15, marginBottom: 20 }}>Enter your <span style={{ color: 'var(--gold)', fontWeight: 700 }}>Google Authenticator</span> code</p>
+                <p style={{ color: 'var(--text-secondary)', fontSize: 14, margin: '0 0 12px', textAlign: 'center' }}>
+                  Enter your <span style={{ color: 'var(--gold)', fontWeight: 700 }}>Google Authenticator</span> code
+                </p>
+                <div style={{ marginBottom: 16 }}>
                   <TOTPInput value={totpCode} onChange={setTotpCode} onSubmit={handleUnlockComplete} loading={loading} />
                 </div>
 
-                <button className="sv-btn sv-btn-primary sv-btn-full" onClick={handleUnlockComplete} disabled={loading || totpCode.length < 6}>
-                  {loading ? <span className="sv-spinner" /> : 'Unlock Vault'}
+                <button className="sv-btn sv-btn-primary sv-btn-full" onClick={handleUnlockComplete} disabled={loading || totpCode.length < 6} aria-busy={loading}>
+                  {loading ? <><span className="sv-spinner" /> Unlocking…</> : 'Unlock Vault'}
                 </button>
-                
+
                 <button
                   onClick={() => onGoToSetupMFA(sessionToken)}
-                  style={{ width: '100%', marginTop: 16, background: 'none', border: 'none', color: 'var(--gold)', fontSize: 12, cursor: 'pointer', textDecoration: 'underline' }}
+                  style={{ width: '100%', marginTop: 12, background: 'none', border: 'none', color: 'var(--gold)', fontSize: 12, cursor: 'pointer', textDecoration: 'underline', padding: 4 }}
                 >
                   Need to setup QR code? Click here
                 </button>
+                <p style={{ margin: '6px 0 0', fontSize: 11, color: 'var(--text-muted)', textAlign: 'center', lineHeight: 1.5 }}>
+                  Requires the Google Authenticator app (iOS/Android) or another TOTP app.
+                </p>
               </motion.div>
             )}
           </AnimatePresence>
 
-          {error && <div className="sv-alert sv-alert-error" style={{ marginTop: 20 }}>{error}</div>}
+          {error && <div className="sv-alert sv-alert-error" role="alert" style={{ marginTop: 14 }}>{error}</div>}
         </div>
-      </motion.div>
-    </div>
+      </AuthLayout>
+    </AuthPage>
   );
 }
