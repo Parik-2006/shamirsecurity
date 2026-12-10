@@ -180,7 +180,9 @@ def config_ok():
     try:
         cfg()
         return True
-    except ConfigError:
+    except ConfigError as e:
+        # Messages name the failing variable/check only; they never contain values.
+        log.error("configuration invalid: %s", e)
         return False
 
 
