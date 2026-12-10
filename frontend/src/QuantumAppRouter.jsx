@@ -1,6 +1,6 @@
 import { default as App, AuthSuccessPage } from './App';
 import React from 'react';
-import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
+import { Routes, Route, Navigate } from 'react-router-dom';
 
 import VaultPage from './VaultPage';
 import RegistrationVaultPage from './RegistrationVaultPage';
@@ -12,22 +12,12 @@ import PrivacyPolicy from './pages/legal/PrivacyPolicy';
 import TermsOfService from './pages/legal/TermsOfService';
 // Duplicate import removed
 
+// The old left sidebar is gone; its 120 px gutter used to remain on every other page.
 function Layout({ children }) {
-  const location = useLocation();
-  const noSidebar = ['/', '/download-share', '/privacy', '/terms'].includes(location.pathname);
-
-  const containerStyle = noSidebar
-    ? { minHeight: '100vh', position: 'relative', zIndex: 1 }
-    : { marginLeft: 120, minHeight: '100vh', position: 'relative', zIndex: 1 };
-
   return (
-    <>
-      {/* cleaned up */}
-
-      <div style={containerStyle}>
-        {children}
-      </div>
-    </>
+    <div style={{ minHeight: '100vh', position: 'relative', zIndex: 1 }}>
+      {children}
+    </div>
   );
 }
 

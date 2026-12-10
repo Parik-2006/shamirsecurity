@@ -27,7 +27,7 @@ export default function Documentation({ onBack }) {
     {
       title: 'Project Vision',
       accent: palette.gold,
-      body: 'Shamir Secret Sharing is a cryptographic scheme that splits a 127-bit sequence into three pieces. Your master password is then used specifically for encrypting and decrypting your local_share.enc. Only when a threshold of shares are combined can the vault be reconstructed — ensuring no single server, device, or compromise exposes your secrets.',
+      body: 'Shamir Secret Sharing is a cryptographic scheme that splits a 127-bit sequence into three pieces. Your master password is then used specifically for encrypting and decrypting your local_share.enc. Only when a threshold of shares are combined can the vault be reconstructed — so no single stored share is enough to rebuild the key. The server does see the key briefly while it unlocks your vault (see the Privacy Policy).',
     },
     {
       title: 'Share Architecture',
@@ -53,7 +53,7 @@ export default function Documentation({ onBack }) {
       items: [
         { label: 'Distributed trust:', desc: 'one compromised share reveals nothing' },
         { label: 'Independent layers:', desc: 'cloud, server, and local' },
-        { label: 'Quantum-resilient:', desc: 'by design' },
+        { label: 'Threshold:', desc: 'any two shares rebuild the key; one alone is not enough' },
       ],
     },
   ];

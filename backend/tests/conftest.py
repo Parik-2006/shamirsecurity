@@ -128,7 +128,7 @@ class Query:
             key = UNIQUE.get(self.table)
             if key and any(r.get(key) == row.get(key) for r in rows):
                 raise RuntimeError(f"duplicate key value violates unique constraint ({self.table}.{key})")
-            row.setdefault("id", len(rows) + 1)
+            row.setdefault("id", max((r.get("id") or 0 for r in rows), default=0) + 1)
             rows.append(row)
             return Result([copy.deepcopy(row)])
         if self.op == "update":

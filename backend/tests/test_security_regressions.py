@@ -102,9 +102,19 @@ def test_S3_registering_a_new_vault_username_twice_is_refused(client, google, fa
     assert r.status_code == 409
 
 
-def test_S3_no_code_path_deletes_vault_rows():
+def test_S3_only_the_scoped_entry_delete_touches_vault_rows():
+    """No share2 row and no other user's row can ever be deleted: the single delete on
+    `shares` is delete_password, scoped by own_entry (id + token user + entry rows only)."""
     src = read("backend/app.py")
-    assert not re.search(r'table\("shares"\)\s*\.delete', src)
+    deletes = [m.start() for m in re.finditer(r'table\("shares"\)\s*\.delete', src)]
+    assert len(deletes) == 1
+    fn = src[src.index("def delete_password"):src.index("@app.route", src.index("def delete_password"))]
+    assert src.index("def delete_password") < deletes[0] < src.index("def delete_password") + len(fn)
+    assert 'own_entry(db().table("shares").delete(), username, eid)' in fn
+    scope = src[src.index("def own_entry"):src.index("@app.route", src.index("def own_entry"))]
+    for clause in ('.eq("id", eid)', '.eq("username", username)', '.not_.is_("encrypted_password", "null")',
+                   '.is_("share_data", "null")'):
+        assert clause in scope
 
 
 # S4 — broken recovery: covered in depth by test_recovery.py; key invariant here ------
@@ -396,6 +406,8 @@ ROUTE_PROOF = {
     "recovery_complete": "recovery_id + browser nonce + single-use TOTP, attempt-capped",
     "add_password": "vault token",
     "get_passwords": "vault token",
+    "update_password": "vault token; own entry only; compare-and-swap on the old ciphertext",  # pragma: allowlist secret
+    "delete_password": "vault token; own entry only (never share2 rows)",  # pragma: allowlist secret
     "static": "flask static (no folder configured)",
 }
 
@@ -409,7 +421,7 @@ def test_every_route_has_an_explicit_authorization_story():
 def test_protected_routes_reject_anonymous_calls(client):
     for path in ("/api/totp/setup", "/api/unlock/complete"):
         assert client.post(path, json={}).status_code in (400, 401)
-    for path in ("/api/add_password", "/api/get_passwords"):
+    for path in ("/api/add_password", "/api/get_passwords", "/api/update_password", "/api/delete_password"):
         assert client.post(path, json={}).status_code == 401
     assert client.post("/api/register/result", json={"reg_id": "x", "nonce": NONCE}).status_code == 404
     assert client.post("/api/recovery/complete", json={"recovery_id": "x", "nonce": NONCE, "totp_code": "123456",

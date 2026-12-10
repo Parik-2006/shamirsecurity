@@ -82,7 +82,23 @@ the suite until it's added to the table.
 | `GET /api/recovery/callback` | OAuth `state` + Google code + verified `id_token` + Google binding (also serves the step-ups) |
 | `POST /api/recovery/complete` | recovery_id + browser nonce + single-use TOTP, max 5 attempts |
 | `POST /api/add_password`, `POST /api/get_passwords` | vault token (username comes from the token, never the body) |
+| `POST /api/update_password` | vault token; only an entry row (`id` + token user, `encrypted_password` set, `share_data` null); compare-and-swap on the old ciphertext |
+| `POST /api/delete_password` | vault token; same scope, so a share2 row or another user's row can never be deleted |
 | retired routes (`/api/login`, …) | none: always 410 |
+
+## Editing and deleting entries
+
+- The only `delete` on `shares` in the code is `delete_password`, scoped by `own_entry`
+  (a test enforces both: exactly one delete, and its scope).
+- An update re-encrypts with the session's key only if the stored ciphertext still equals
+  what was read. After a key rotation (or an edit in another tab) it writes nothing and
+  returns `ENTRY_CHANGED`, so old-key ciphertext can never be stored.
+- A delete during a rotation makes `sv_rotate_vault` refuse (`SV_ENTRIES_CHANGED`);
+  the old key keeps working and the user simply retries.
+- Residual: an *edit* committed in the second between rotation reading the entries and
+  its transaction can be overwritten by rotation with the pre-edit value (the entry
+  stays readable; the edit has to be redone). It needs the owner to edit in another tab
+  while rotating.
 
 ## Recovery vs revocation
 

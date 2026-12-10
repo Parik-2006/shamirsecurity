@@ -102,7 +102,8 @@ def test_new_user_unlock_with_totp_enrolment_then_vault_roundtrip(client, google
     r = unlock(client, "alice01", "correct horse 1", local, secret)
     assert r.status_code == 200, r.get_json()
     v = client.post("/api/get_passwords", json={}, headers={"Authorization": f"Bearer {r.get_json()['vault_token']}"})
-    assert v.get_json()["passwords"] == [{"service": "mail", "username": "a", "password": "s3cret"}]
+    assert [{k: p[k] for k in ("service", "username", "password")} for p in v.get_json()["passwords"]] == \
+        [{"service": "mail", "username": "a", "password": "s3cret"}]
 
 
 def test_existing_legacy_user_unlocks_with_existing_file_and_totp(client, fake_db, legacy, clock):

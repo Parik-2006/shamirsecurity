@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { BrandMark } from './components/Brand';
+import EntryActions from './components/EntryActions';
 import { useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { ServiceLogo, VaultPageCyberBg } from './VaultShared';
@@ -200,6 +201,8 @@ export default function VaultPage({ username: propUser, vaultToken: propToken, o
   const [vaultData, setVaultData] = useState([]);
   const [error,     setError]     = useState('');
   const [loading,   setLoading]   = useState(true);
+  const [reloadKey, setReloadKey] = useState(0);
+  const reload = () => setReloadKey((k) => k + 1);
 
   useEffect(() => {
     if (!username || !vaultToken) return;
@@ -212,7 +215,7 @@ export default function VaultPage({ username: propUser, vaultToken: propToken, o
       })
       .catch(() => setError('Network error loading vault.'))
       .finally(() => setLoading(false));
-  }, [username, vaultToken]);
+  }, [username, vaultToken, reloadKey]);
 
   if (!username || !vaultToken) {
     return (
@@ -441,7 +444,7 @@ export default function VaultPage({ username: propUser, vaultToken: propToken, o
                   fontFamily: 'var(--font-mono)', fontSize: '0.7rem',
                   color: 'var(--text-muted)', letterSpacing: '0.08em',
                 }}>
-                  {vaultData.length} {vaultData.length === 1 ? 'entry' : 'entries'} · AES-256-GCM
+                  {vaultData.length} {vaultData.length === 1 ? 'entry' : 'entries'} · encrypted
                 </span>
               )}
             </div>
@@ -493,11 +496,12 @@ export default function VaultPage({ username: propUser, vaultToken: propToken, o
               </div>
 
             ) : (
-              <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+              <div style={{ overflowX: 'auto' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 560 }}>
                 <thead>
                   <tr style={{ borderBottom: '1px solid rgba(255,215,80,0.06)' }}>
-                    {['Service', 'Username', 'Password'].map(h => (
-                      <th key={h} style={{
+                    {['Service', 'Username', 'Password', ''].map(h => (
+                      <th key={h || 'actions'} style={{
                         padding: '12px 24px', textAlign: 'left',
                         fontFamily: 'var(--font-mono)', fontSize: '0.65rem',
                         fontWeight: 600, letterSpacing: '0.12em',
@@ -557,10 +561,14 @@ export default function VaultPage({ username: propUser, vaultToken: propToken, o
                       <td style={{ padding: '14px 24px' }}>
                         <PasswordCell password={item.password || ''} />
                       </td>
+                      <td style={{ padding: '14px 24px', width: 1, whiteSpace: 'nowrap' }}>
+                        <EntryActions entry={item} vaultToken={vaultToken} onChanged={reload} />
+                      </td>
                     </motion.tr>
                   ))}
                 </tbody>
               </table>
+              </div>
             )}
           </motion.div>
 

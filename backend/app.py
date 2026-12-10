@@ -9,7 +9,7 @@
 #                      → POST /api/unlock/complete   → vault token
 #   3. Recovery      : POST /api/recovery/init → Google OAuth → GET /api/recovery/callback
 #                      → POST /api/recovery/complete (TOTP + user-chosen password)
-#   4. Vault ops     : POST /api/add_password, POST /api/get_passwords
+#   4. Vault ops     : POST /api/add_password, /api/get_passwords, /api/update_password, /api/delete_password
 #                      (Authorization: Bearer <vault token>)
 #
 # Security model (see SECURITY.md):
@@ -1543,14 +1543,72 @@ def get_passwords(username, golden_int):
     for row in rows:
         try:
             dec = f.decrypt(row["encrypted_password"].encode()).decode()
-            result.append({"service": row.get("service_name"), "username": row.get("service_username") or "",
-                           "password": dec})
+            result.append({"id": row.get("id"), "service": row.get("service_name"),
+                           "username": row.get("service_username") or "", "password": dec})
         except Exception:
             failed += 1
     if rows and not result:
         raise ApiError(KEY_MISMATCH_MSG, 409, "KEY_MISMATCH")
     return jsonify({"status": "success", "passwords": result, "undecryptable": failed,
                     "empty": not rows})
+
+
+def entry_id(data):
+    v = data.get("id")
+    if isinstance(v, bool) or not isinstance(v, int) or not 0 < v < 2**63:
+        raise ApiError("id must be a positive integer", 400)
+    return v
+
+
+def own_entry(query, username, eid):
+    """Scope a shares query to ONE vault entry of this user: never a share2 row, never another user."""
+    return (query.eq("id", eid).eq("username", username)
+            .not_.is_("encrypted_password", "null").is_("share_data", "null"))
+
+
+@app.route("/api/update_password", methods=["POST"])
+@require_vault
+def update_password(username, golden_int):
+    data = body()
+    eid = entry_id(data)
+    s_name = field(data, "service_name", max_len=256)
+    s_user = field(data, "service_username", required=False, max_len=256)
+    s_pass = field(data, "password_to_save", max_len=MAX_PASSWORD_LEN, strip=False)
+    rate_limit("vault_write:user", username.lower(), 60, 15 * 60)
+
+    rows = own_entry(db().table("shares").select("*"), username, eid).execute().data or []
+    if not rows:
+        raise ApiError("Entry not found", 404, "ENTRY_NOT_FOUND")
+    old_ct = rows[0]["encrypted_password"]
+    f = Fernet(golden_int_to_fernet(golden_int))
+    try:
+        f.decrypt(old_ct.encode())   # the entry must belong to the key this session holds
+    except Exception:
+        raise ApiError(KEY_MISMATCH_MSG, 409, "KEY_MISMATCH")
+
+    # Compare-and-swap on the old ciphertext: if a key rotation (or another tab) changed the
+    # entry since we read it, nothing is written. This can never store old-key ciphertext.
+    done = own_entry(db().table("shares").update({
+        "service_name": s_name,
+        "service_username": s_user,
+        "encrypted_password": f.encrypt(s_pass.encode()).decode(),
+    }), username, eid).eq("encrypted_password", old_ct).execute().data
+    if not done:
+        raise ApiError("This entry changed meanwhile. Reload the vault and try again.", 409, "ENTRY_CHANGED")
+    return jsonify({"status": "success", "message": "Entry updated."})
+
+
+@app.route("/api/delete_password", methods=["POST"])
+@require_vault
+def delete_password(username, _golden_int):
+    eid = entry_id(body())
+    rate_limit("vault_write:user", username.lower(), 60, 15 * 60)
+    # The only delete on `shares` in this codebase: exactly one entry row of the token's user.
+    # A delete racing a key rotation makes sv_rotate_vault refuse (SV_ENTRIES_CHANGED); nothing is lost.
+    gone = own_entry(db().table("shares").delete(), username, eid).execute().data
+    if not gone:
+        raise ApiError("Entry not found", 404, "ENTRY_NOT_FOUND")
+    return jsonify({"status": "success", "message": "Entry deleted."})
 
 
 @app.route("/api/session/revoke-all", methods=["POST"])

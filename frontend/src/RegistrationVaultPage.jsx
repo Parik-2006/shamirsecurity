@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { BrandMark } from './components/Brand';
+import EntryActions from './components/EntryActions';
 import { useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { ServiceLogo, VaultCyberBg } from './VaultShared';
@@ -502,11 +503,12 @@ export default function RegistrationVaultPage() {
 
             ) : (
               <>
-                <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+                <div style={{ overflowX: 'auto' }}>
+                <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 560 }}>
                   <thead>
                     <tr style={{ borderBottom: '1px solid rgba(255,215,80,0.06)' }}>
-                      {['Service', 'Username', 'Password'].map(h => (
-                        <th key={h} style={{
+                      {['Service', 'Username', 'Password', ''].map(h => (
+                        <th key={h || 'actions'} style={{
                           padding: '11px 24px', textAlign: 'left',
                           fontFamily: 'var(--font-mono)', fontSize: '0.63rem',
                           fontWeight: 600, letterSpacing: '0.12em',
@@ -564,10 +566,14 @@ export default function RegistrationVaultPage() {
                         <td style={{ padding: '13px 24px' }}>
                           <PasswordCell password={item.password || ''} />
                         </td>
+                        <td style={{ padding: '13px 24px', width: 1, whiteSpace: 'nowrap' }}>
+                          <EntryActions entry={item} vaultToken={vaultToken} onChanged={fetchVault} />
+                        </td>
                       </motion.tr>
                     ))}
                   </tbody>
                 </table>
+                </div>
 
                 {/* No search results */}
                 {filtered.length === 0 && search && (
