@@ -239,10 +239,12 @@ html, body {
    that would otherwise float over the form. */
 @media (max-width: 560px) {
   .sv-topnav {
-    left: 8px !important;
+    left: auto !important;
     right: 8px !important;
     top: 10px !important;
-    justify-content: center;
+    width: calc(100vw - 104px);
+    max-width: calc(100vw - 104px);
+    justify-content: flex-end;
     flex-wrap: wrap;
     gap: 6px !important;
   }
@@ -431,22 +433,40 @@ html, body {
   align-items: center;
   justify-content: center;
   gap: 7px;
-  min-height: 34px;
-  padding: 6px 11px;
-  border: 1px solid rgba(255,215,80,0.25);
-  border-radius: 9px;
-  background: rgba(13,15,18,0.78);
-  color: var(--gold);
-  font: 600 11px/1.2 var(--font-mono);
+  box-sizing: border-box;
+  width: max-content;
+  max-width: 100%;
+  flex: 0 0 auto;
+  padding: 8px 16px;
+  border: 1px solid rgba(255,215,80,0.18);
+  border-radius: 8px;
+  background: rgba(13,15,18,0.82);
+  color: rgba(255,215,80,0.7);
+  font-family: var(--font-display);
+  font-size: 0.78rem;
+  font-weight: 600;
   letter-spacing: 0.04em;
   cursor: pointer;
-  transition: background var(--t-base), border-color var(--t-base), color var(--t-base);
+  backdrop-filter: blur(12px);
+  transition: all 0.18s ease;
+  white-space: nowrap;
 }
-.sv-tutorial-trigger:hover { background: rgba(255,215,80,0.1); border-color: var(--gold); }
+.sv-tutorial-trigger:hover {
+  background: rgba(255,215,80,0.09);
+  border-color: rgba(255,215,80,0.45);
+  color: rgba(255,215,80,1);
+}
 .sv-tutorial-trigger:focus-visible, .sv-tutorial-close:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px; }
 .sv-tutorial-trigger > span {
-  width: 17px; height: 17px; display: inline-flex; align-items: center; justify-content: center;
+  width: 14px; height: 14px; display: inline-flex; align-items: center; justify-content: center;
   border: 1px solid currentColor; border-radius: 50%; font-family: var(--font-display); font-size: 11px;
+}
+.sv-login > .sv-tutorial-trigger {
+  position: fixed;
+  z-index: 20;
+  top: 18px;
+  left: 22px;
+  align-self: flex-start;
 }
 .sv-tutorial-layer { position: fixed; inset: 0; z-index: 10000; pointer-events: none; }
 .sv-tutorial-dim { position: fixed; background: rgba(4,7,10,0.54); pointer-events: none; }
@@ -497,7 +517,9 @@ html, body {
 .sv-tutorial-card .sv-tutorial-actions .sv-btn { white-space: nowrap; }
 @media (max-width: 560px) {
   .sv-tutorial-card { left: 16px !important; right: 16px !important; bottom: auto !important; width: auto !important; max-height: min(55dvh, 360px); padding: 15px; }
-  .sv-tutorial-trigger { min-height: 32px; padding: 5px 9px; }
+  .sv-tutorial-trigger { padding: 6px 10px; font-size: 0.7rem; }
+  .sv-tutorial-trigger > span { width: 12px; height: 12px; font-size: 9px; }
+  .sv-login > .sv-tutorial-trigger { top: 10px; left: 8px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .sv-tutorial-card, .sv-tutorial-spotlight, .sv-tutorial-progress-track span { animation: none !important; transition: none !important; }
