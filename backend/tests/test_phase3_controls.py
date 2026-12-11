@@ -242,6 +242,30 @@ def test_rotation_aborts_if_an_entry_is_added_concurrently(client, google, fake_
     assert unlock(client, "alice01", PW, local, secret).status_code == 200
 
 
+def test_rotation_aborts_if_an_entry_is_edited_concurrently(client, google, fake_db, clock, monkeypatch):
+    local, secret, tok = registered_with_totp(client, google, clock, entries=[("mail", "pw-1")])
+    real_upload = google.upload
+    edit_responses = []
+
+    def upload_and_edit(service, username, share1):
+        real_upload(service, username, share1)
+        edit_responses.append(client.post("/api/update_password", headers=bearer(tok), json={
+            "id": fake_db.rows("shares", username=username)[1]["id"],
+            "service_name": "mail-updated",
+            "service_username": "owner",
+            "password_to_save": "pw-updated",
+        }))
+
+    monkeypatch.setattr(svapp, "drive_upload_share1", upload_and_edit)
+    clock.advance(30)
+    _sid, cb = rotate(client, google, tok, secret)
+    assert edit_responses[0].status_code == 200
+    assert qs(cb) == {"stepup_error": "ROTATION_CONFLICT"}
+    clock.advance(30)
+    assert unlock(client, "alice01", PW, local, secret).status_code == 200
+    assert plaintexts(client, tok) == ["pw-updated"]
+
+
 def test_rotation_requires_totp_and_the_owners_google_account(client, google, fake_db, clock):
     local, secret, tok = registered_with_totp(client, google, clock, entries=[("mail", "pw-1")])
     share2 = fake_db.rows("shares", username="alice01")[0]["share_data"]

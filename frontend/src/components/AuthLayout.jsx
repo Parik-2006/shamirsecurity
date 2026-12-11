@@ -40,7 +40,7 @@ export default function AuthLayout({ lead, points = [], children, priority = fal
         animate={{ opacity: 1, y: 0 }}
         transition={{ delay: 0.25, duration: 0.45 }}
       >
-        {lead && <p className="sv-hero-lead">{lead}</p>}
+        {lead && <p className="sv-hero-lead" data-tutorial="auth-explanation">{lead}</p>}
         {points.length > 0 && (
           <ul className="sv-hero-points">
             {points.map((pt) => (

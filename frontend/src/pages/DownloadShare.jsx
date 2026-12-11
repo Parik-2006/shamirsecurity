@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { BrandMark } from '../components/Brand';
+import Tutorial from '../components/Tutorial';
 import { useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { apiPost } from '../config';
@@ -634,6 +635,7 @@ export default function DownloadShare() {
 
   const handleDownload = () => {
     if (!localShareData) return;
+    window.dispatchEvent(new CustomEvent('sv:tutorial-finish', { detail: { id: 'share-download' } }));
     setDownloading(true);
     const blob = new Blob([localShareData], { type: 'text/plain' });
     const a = document.createElement('a');
@@ -687,6 +689,20 @@ export default function DownloadShare() {
           </p>
         </div>
       </motion.header>
+
+      <Tutorial
+        id="share-download"
+        title="Your three recovery shares"
+        autoStart={Boolean(localShareData) && !error}
+        steps={[
+          { title: 'Google Drive permission', text: 'Google sign-in confirmed your identity and let ShamirSecurity save one file it created in your Drive. You can open Drive to check that the file is present.', target: '[data-tutorial="share-drive-open"]' },
+          { title: 'How the shares are stored', text: 'Share 1 is in your Google Drive, Share 2 is stored by the server, and Share 3 is the password-encrypted local_share.enc file you download here.' },
+          { title: 'Download your local share', text: 'Download local_share.enc and keep it somewhere secure. It is encrypted with your master password and is needed with the server share for normal unlock.', target: '[data-tutorial="share-local-download"]' },
+          { title: 'Check the Drive share', text: 'Open your Google Drive and verify the ShamirSecurity share file exists. Keep it in place so authenticated recovery can retrieve it.', target: '[data-tutorial="share-drive-open"]' },
+          { title: 'Understand recovery', text: 'Recovery uses the Drive share and server share to recreate a local share. It requires the linked Google account and a valid authenticator code; losing one share does not mean losing the vault.' },
+          { title: 'Continue to your vault', text: 'After downloading the local share, the app takes you to the vault screen where you can add credentials.' },
+        ]}
+      />
 
       <div
         className="download-grid"
@@ -805,6 +821,7 @@ export default function DownloadShare() {
                 whileHover={{ scale: 1.02, boxShadow: '0 6px 28px rgba(255,215,80,0.35)' }}
                 whileTap={{ scale: 0.98 }}
                 className="sv-btn sv-btn-primary sv-btn-full"
+                data-tutorial="share-local-download"
                 onClick={handleDownload}
                 disabled={downloading}
                 style={{ height: 48, fontSize: '0.93rem', gap: 10 }}
@@ -920,6 +937,7 @@ export default function DownloadShare() {
           {/* Open Drive */}
           <div style={{ marginTop: 'auto' }}>
             <motion.a
+              data-tutorial="share-drive-open"
               href="https://drive.google.com"
               target="_blank"
               rel="noopener noreferrer"

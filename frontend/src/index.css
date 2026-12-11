@@ -397,6 +397,111 @@ html, body {
 .sv-auth-title h2 { font-family: var(--font-display); font-size: 1.3rem; font-weight: 800; margin: 0; line-height: 1.15; }
 .sv-auth-title p { margin: 3px 0 0; font-size: 12px; color: var(--text-muted); }
 .sv-auth-note { margin-top: clamp(8px, 1.4dvh, 12px); text-align: center; font-size: 10px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--text-muted); }
+.sv-mfa-page { position: relative; width: 100%; min-height: 100vh; background: var(--bg-base); }
+.sv-mfa-page .sv-auth-page { min-height: 100vh; width: 100%; }
+.sv-mfa-wrap { width: 100%; }
+.sv-mfa-wrap .sv-hero { max-width: 1100px; }
+.sv-mfa-wrap .sv-hero-auth { max-width: 480px; }
+.sv-mfa-wrap .sv-login-logo { width: clamp(170px, 34dvh, 330px) !important; }
+.sv-mfa-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: clamp(6px, 1dvh, 10px); }
+.sv-mfa-toolbar .sv-auth-back { margin: 0; }
+.sv-mfa-card { padding: clamp(16px, 2.5dvh, 24px) clamp(17px, 2.4vw, 26px) !important; }
+.sv-mfa-card .sv-auth-title { margin-bottom: clamp(10px, 1.7dvh, 16px); }
+.sv-mfa-shield { width: 38px; height: 38px; border-radius: 11px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; color: #5ad2be; background: rgba(90,210,190,0.08); border: 1px solid rgba(90,210,190,0.25); }
+.sv-mfa-shield svg { width: 22px; height: 22px; }
+.sv-mfa-warning { margin-bottom: 14px; padding: 10px 12px; border-radius: 8px; background: rgba(255,215,80,0.05); border: 1px solid rgba(255,215,80,0.15); }
+.sv-mfa-warning p { color: var(--gold); font-size: 10px; font-weight: 600; letter-spacing: 0.04em; }
+.sv-mfa-back-qr { width: 100%; margin-top: 8px; background: transparent; border: none; color: var(--text-muted); font-size: 11px; cursor: pointer; text-decoration: underline; padding: 4px; }
+.sv-mfa-done-icon { width: 60px; height: 60px; border-radius: 50%; background: rgba(62,207,142,0.12); border: 2px solid var(--success); display: flex; align-items: center; justify-content: center; margin: 0 auto 14px; color: var(--success); }
+.sv-flow-tools { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 36px; margin-bottom: clamp(8px, 1.4dvh, 14px); }
+.sv-flow-tools .sv-auth-back { margin: 0; }
+@media (max-width: 900px) {
+  .sv-mfa-wrap .sv-hero { max-width: 520px; }
+  .sv-mfa-wrap .sv-login-logo { width: clamp(140px, 24dvh, 220px) !important; }
+}
+@media (max-height: 700px) and (min-width: 901px) {
+  .sv-mfa-page .sv-auth-page { padding-top: 8px; padding-bottom: 8px; }
+  .sv-mfa-wrap .sv-login-logo { width: clamp(140px, 27dvh, 230px) !important; }
+  .sv-mfa-wrap .sv-hero { row-gap: 6px; }
+}
+
+/* Lightweight contextual tours: their preferences contain tutorial ids only. */
+.sv-tutorial-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 34px;
+  padding: 6px 11px;
+  border: 1px solid rgba(255,215,80,0.25);
+  border-radius: 9px;
+  background: rgba(13,15,18,0.78);
+  color: var(--gold);
+  font: 600 11px/1.2 var(--font-mono);
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  transition: background var(--t-base), border-color var(--t-base), color var(--t-base);
+}
+.sv-tutorial-trigger:hover { background: rgba(255,215,80,0.1); border-color: var(--gold); }
+.sv-tutorial-trigger:focus-visible, .sv-tutorial-close:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px; }
+.sv-tutorial-trigger > span {
+  width: 17px; height: 17px; display: inline-flex; align-items: center; justify-content: center;
+  border: 1px solid currentColor; border-radius: 50%; font-family: var(--font-display); font-size: 11px;
+}
+.sv-tutorial-layer { position: fixed; inset: 0; z-index: 10000; pointer-events: none; }
+.sv-tutorial-dim { position: fixed; background: rgba(4,7,10,0.54); pointer-events: none; }
+.sv-tutorial-dim-top { inset: 0 0 auto; }
+.sv-tutorial-dim-left { left: 0; }
+.sv-tutorial-dim-right { right: 0; }
+.sv-tutorial-dim-bottom { inset: auto 0 0; }
+.sv-tutorial-dim-full { inset: 0; background: rgba(4,7,10,0.14); }
+.sv-tutorial-spotlight {
+  position: fixed;
+  border-radius: 12px;
+  border: 2px solid var(--gold);
+  box-shadow: 0 0 0 3px rgba(255,215,80,0.16), 0 0 22px rgba(255,215,80,0.2);
+  pointer-events: none;
+  transition: top 180ms ease, left 180ms ease, width 180ms ease, height 180ms ease;
+}
+.sv-tutorial-card {
+  position: fixed;
+  z-index: 1;
+  right: 16px;
+  bottom: 16px;
+  width: min(360px, calc(100vw - 32px));
+  max-height: min(70dvh, 380px);
+  overflow: auto;
+  padding: 18px;
+  border: 1px solid rgba(255,215,80,0.3);
+  border-radius: 16px;
+  background: linear-gradient(150deg, rgba(26,29,36,0.98), rgba(13,15,18,0.98));
+  box-shadow: 0 18px 54px rgba(0,0,0,0.62), 0 0 26px rgba(255,215,80,0.08);
+  color: var(--text-primary);
+  pointer-events: auto;
+  animation: sv-tutorial-in 160ms ease-out both;
+}
+@keyframes sv-tutorial-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
+.sv-tutorial-card:focus { outline: none; }
+.sv-tutorial-card-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.sv-tutorial-kicker { color: #5ad2be; font-size: 10px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; }
+.sv-tutorial-close { border: 0; background: transparent; color: var(--text-secondary); font-size: 24px; line-height: 1; padding: 0 2px; cursor: pointer; }
+.sv-tutorial-progress { display: flex; align-items: center; gap: 10px; margin: 12px 0 13px; color: var(--text-muted); font-size: 10px; white-space: nowrap; }
+.sv-tutorial-progress-track { height: 3px; flex: 1; overflow: hidden; border-radius: 4px; background: rgba(255,255,255,0.09); }
+.sv-tutorial-progress-track span { display: block; height: 100%; border-radius: inherit; background: var(--gold); transition: width 180ms ease; }
+.sv-tutorial-card h2 { margin: 0 0 7px; color: var(--gold); font: 700 17px/1.3 var(--font-display); }
+.sv-tutorial-card p { margin: 0; color: var(--text-secondary); font-size: 12px; line-height: 1.6; }
+.sv-tutorial-card .sv-tutorial-unavailable { margin-top: 10px; padding: 8px 10px; border-radius: 8px; background: rgba(90,210,190,0.06); color: #8dd8ca; font-size: 10px; }
+.sv-tutorial-actions, .sv-tutorial-navigation { display: flex; align-items: center; gap: 8px; }
+.sv-tutorial-actions { justify-content: space-between; margin-top: 16px; }
+.sv-tutorial-navigation .sv-btn, .sv-tutorial-actions > .sv-btn { min-height: 36px; padding: 8px 12px; font-size: 10px; }
+.sv-tutorial-card .sv-tutorial-actions .sv-btn { white-space: nowrap; }
+@media (max-width: 560px) {
+  .sv-tutorial-card { left: 16px !important; right: 16px !important; bottom: auto !important; width: auto !important; max-height: min(55dvh, 360px); padding: 15px; }
+  .sv-tutorial-trigger { min-height: 32px; padding: 5px 9px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sv-tutorial-card, .sv-tutorial-spotlight, .sv-tutorial-progress-track span { animation: none !important; transition: none !important; }
+}
 
 /* Share-file drop zone states */
 .sv-dropzone {

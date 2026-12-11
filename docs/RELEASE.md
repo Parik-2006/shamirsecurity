@@ -69,7 +69,9 @@ Background and reasons are in [DEPLOYMENT.md](DEPLOYMENT.md) §5–§7 and [SECU
 
 ## B. The merge (Claude, after your explicit approval)
 
-1. Final check on the exact commit: `pytest` (all pass), `eslint` (0), `npm run build`, CI green.
+1. Final check on the exact commit: backend `pytest`, frontend `npm test`, `npm run lint`,
+   `npm run build`, dependency and secret scans, the eight requested responsive viewports,
+   a fresh-clone run, GitHub CI green, and a healthy protected Vercel preview.
 2. `git push origin security/vercel-migration:main` (fast-forward only). Vercel builds `main`
    as Production and assigns `shamirsecurity.vercel.app` when the build is ready.
 3. Verify live:

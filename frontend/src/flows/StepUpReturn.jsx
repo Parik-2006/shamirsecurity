@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { FlowBrand } from '../components/Brand';
+import Tutorial from '../components/Tutorial';
 import { apiPost } from '../config';
 import { loadPending, clearPending, setVaultSession } from '../session';
 
@@ -75,10 +76,23 @@ export default function StepUpReturn({ params, onOpenVault, onHome }) {
               A new <code>local_share.enc</code> was downloaded. Keep it safe; it uses your new password.
               Your old file and all earlier sessions no longer work.
             </p>
-            <div style={{ display: 'flex', gap: 10, justifyContent: 'center', marginTop: 16 }}>
-              <button type="button" className="sv-btn" onClick={() => download(result.new_local_share)}>Download again</button>
-              <button type="button" className="sv-btn" onClick={onOpenVault}>Open vault</button>
+            <div style={{ display: 'flex', gap: 10, justifyContent: 'center', marginTop: 16, flexWrap: 'wrap' }}>
+              <button type="button" className="sv-btn" data-tutorial="rotation-result-download" onClick={() => download(result.new_local_share)}>Download again</button>
+              <button type="button" className="sv-btn" data-tutorial="rotation-result-open" onClick={() => {
+                window.dispatchEvent(new CustomEvent('sv:tutorial-finish', { detail: { id: 'rotation-result' } }));
+                onOpenVault();
+              }}>Open vault</button>
             </div>
+            <Tutorial
+              id="rotation-result"
+              title="After key rotation"
+              autoStart={state === 'done'}
+              steps={[
+                { title: 'Store the replacement share', text: 'The new local_share.enc file is encrypted with your new password. Save it somewhere private and reliable; the tutorial never reads its contents.', target: '[data-tutorial="rotation-result-download"]' },
+                { title: 'Old shares are invalid', text: 'Previously issued local and Drive shares no longer work with this vault key. Existing sessions were revoked during rotation.' },
+                { title: 'Return to the vault', text: 'Open the vault with the new session. Keep the replacement local share available for your next normal unlock.', target: '[data-tutorial="rotation-result-open"]' },
+              ]}
+            />
           </>
         )}
       </div>

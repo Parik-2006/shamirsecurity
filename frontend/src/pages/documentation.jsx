@@ -1,6 +1,7 @@
 import React from 'react';
 import { BrandMark } from '../components/Brand';
 import { motion } from 'framer-motion';
+import Tutorial from '../components/Tutorial';
 
 const palette = {
   bg: '#0d0f12',
@@ -69,6 +70,7 @@ export default function Documentation({ onBack }) {
           style={{ marginBottom: 48, textAlign: 'center' }}
         >
           <button
+            data-tutorial="documentation-back"
             onClick={() => onBack && onBack()}
             style={{
               position: 'fixed',
@@ -92,6 +94,15 @@ export default function Documentation({ onBack }) {
           >
             ← Back
           </button>
+          <Tutorial
+            id="documentation-page"
+            title="Documentation guide"
+            steps={[
+              { title: 'Start with the project vision', text: 'This page gives a plain-language overview of how the vault distributes trust across separate shares.', target: '[data-tutorial="documentation-purpose"]' },
+              { title: 'Review where shares live', text: 'The architecture card lists the Google Drive share, server share and password-encrypted local share.', target: '[data-tutorial="documentation-shares"]' },
+              { title: 'Navigate back to the app', text: 'Use Back to return to the home page and choose create, unlock or recovery.', target: '[data-tutorial="documentation-back"]' },
+            ]}
+          />
           <BrandMark size={64} style={{ margin: '0 auto 12px' }} />
           <h1 style={{
             fontFamily: 'var(--font-display)',
@@ -102,7 +113,7 @@ export default function Documentation({ onBack }) {
           }}>
             Documentation
           </h1>
-          <p style={{ color: palette.muted, fontSize: '0.9rem', maxWidth: 480, margin: '0 auto' }}>
+          <p data-tutorial="documentation-purpose" style={{ color: palette.muted, fontSize: '0.9rem', maxWidth: 480, margin: '0 auto' }}>
             How Shamir Vault distributes trust across cryptographic shares
           </p>
         </motion.div>
@@ -115,7 +126,7 @@ export default function Documentation({ onBack }) {
         }}>
           {cards.map((card, i) => (
             <Section key={card.title} delay={0.1 + i * 0.08}>
-              <div style={{
+              <div data-tutorial={card.title === 'Share Architecture' ? 'documentation-shares' : undefined} style={{
                 background: 'var(--bg-surface)',
                 border: '1px solid var(--border-dim)',
                 borderTop: `2px solid ${card.accent}`,

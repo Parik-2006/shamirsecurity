@@ -98,9 +98,9 @@ export default function EntryActions({ entry, vaultToken, onChanged }) {
   return (
     <>
       <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
-        <button type="button" style={iconBtn(false)} onClick={() => open('edit')}
+        <button type="button" data-tutorial="vault-edit-entry" style={iconBtn(false)} onClick={() => open('edit')}
           title={`Edit ${entry.service}`} aria-label={`Edit ${entry.service}`}><PencilIcon /></button>
-        <button type="button" style={iconBtn(true)} onClick={() => open('delete')}
+        <button type="button" data-tutorial="vault-delete-entry" style={iconBtn(true)} onClick={() => open('delete')}
           title={`Delete ${entry.service}`} aria-label={`Delete ${entry.service}`}><TrashIcon /></button>
       </div>
 

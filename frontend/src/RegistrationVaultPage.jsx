@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { BrandMark } from './components/Brand';
 import EntryActions from './components/EntryActions';
+import Tutorial from './components/Tutorial';
 import { useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { ServiceLogo, VaultCyberBg } from './VaultShared';
@@ -46,6 +47,11 @@ const SearchIcon = () => (
 /* ── Password cell ──────────────────────────────────────────────── */
 function PasswordCell({ password }) {
   const [visible, setVisible] = useState(false);
+  useEffect(() => {
+    const hideDuringTutorial = () => setVisible(false);
+    window.addEventListener('sv:tutorial-start', hideDuringTutorial);
+    return () => window.removeEventListener('sv:tutorial-start', hideDuringTutorial);
+  }, []);
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
       <code style={{
@@ -58,7 +64,7 @@ function PasswordCell({ password }) {
       }}>
         {visible ? password : '••••••••••'}
       </code>
-      <button onClick={() => setVisible(v => !v)}
+      <button data-tutorial="vault-password-visibility" onClick={() => setVisible(v => !v)}
         style={{
           background: 'var(--bg-elevated)', border: '1px solid var(--border-subtle)',
           borderRadius: 6, padding: '5px 7px', cursor: 'pointer',
@@ -203,6 +209,18 @@ export default function RegistrationVaultPage() {
               <span style={{ color: 'var(--gold)', fontWeight: 700 }}>{username}</span>
             </div>
 
+            <Tutorial
+              id="credential-management"
+              title="Credential management"
+              steps={[
+                { title: 'Add a credential', text: 'Enter the service name, optional username and password, then save. Saved credential data is encrypted by the vault.', target: '[data-tutorial="credential-service-label"]' },
+                { title: 'Hide or show a password', text: 'The eye control reveals or hides a saved password. The tour highlights only the control and never reads the password.', target: '[data-tutorial="vault-password-visibility"]' },
+                { title: 'Edit an entry', text: 'Use the pencil control to update the selected service, username or password.', target: '[data-tutorial="vault-edit-entry"]' },
+                { title: 'Delete an entry', text: 'Use the trash control to remove a credential after reviewing the confirmation.', target: '[data-tutorial="vault-delete-entry"]' },
+                { title: 'Continue in your vault', text: 'Use the vault page for the stored-secret counter, copy controls, sign-out options and key rotation.' },
+              ]}
+            />
+
             <button
               onClick={handleLogout}
               aria-label="Log out"
@@ -304,7 +322,7 @@ export default function RegistrationVaultPage() {
               >
                 {/* Service field with live logo */}
                 <div>
-                  <label style={{
+                  <label data-tutorial="credential-service-label" style={{
                     display: 'block', fontSize: '0.65rem', fontWeight: 700,
                     letterSpacing: '0.12em', textTransform: 'uppercase',
                     color: 'var(--text-muted)', marginBottom: 7,
@@ -326,7 +344,7 @@ export default function RegistrationVaultPage() {
 
                 {/* Username */}
                 <div>
-                  <label style={{
+                  <label data-tutorial="credential-username-label" style={{
                     display: 'block', fontSize: '0.65rem', fontWeight: 700,
                     letterSpacing: '0.12em', textTransform: 'uppercase',
                     color: 'var(--text-muted)', marginBottom: 7,
@@ -343,7 +361,7 @@ export default function RegistrationVaultPage() {
 
                 {/* Password */}
                 <div>
-                  <label style={{
+                  <label data-tutorial="credential-password-label" style={{
                     display: 'block', fontSize: '0.65rem', fontWeight: 700,
                     letterSpacing: '0.12em', textTransform: 'uppercase',
                     color: 'var(--text-muted)', marginBottom: 7,
@@ -363,6 +381,7 @@ export default function RegistrationVaultPage() {
                 {/* Submit */}
                 <button
                   type="submit"
+                  data-tutorial="credential-save"
                   disabled={loading}
                   style={{
                     alignSelf: 'flex-end',
@@ -507,7 +526,7 @@ export default function RegistrationVaultPage() {
                   <thead>
                     <tr style={{ borderBottom: '1px solid rgba(255,215,80,0.06)' }}>
                       {['Service', 'Username', 'Password', ''].map(h => (
-                        <th key={h || 'actions'} style={{
+                      <th key={h || 'actions'} data-tutorial={h === 'Password' ? 'credential-password-column' : undefined} style={{
                           padding: '11px 24px', textAlign: 'left',
                           fontFamily: 'var(--font-mono)', fontSize: '0.63rem',
                           fontWeight: 600, letterSpacing: '0.12em',

@@ -24,7 +24,7 @@ const SECTIONS = [
 export default function PrivacyPolicy() {
   return (
     <LegalLayout title="Privacy Policy">
-      <div className="legal-summary">
+      <div className="legal-summary" data-tutorial="legal-summary">
         <strong>In short:</strong> {APP_NAME} splits your vault's master key into three shares. One share is
         saved as a single file in <strong>your own Google Drive</strong>, one is held in our database, and one is
         a password-protected file you keep on your device. We use Google sign-in to confirm who you are and
@@ -32,7 +32,7 @@ export default function PrivacyPolicy() {
         sell data, we don't show ads and we don't use analytics or tracking.
       </div>
 
-      <nav className="legal-toc" aria-label="Contents">
+      <nav className="legal-toc" aria-label="Contents" data-tutorial="legal-toc">
         <strong>Contents</strong>
         <ol>
           {SECTIONS.map(([id, label]) => <li key={id}><a href={`#${id}`}>{label}</a></li>)}

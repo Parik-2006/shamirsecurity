@@ -5,7 +5,7 @@ import LegalLayout, { APP_NAME, PRODUCT_NAME, Mail } from './LegalLayout';
 export default function TermsOfService() {
   return (
     <LegalLayout title="Terms of Service">
-      <div className="legal-summary">
+      <div className="legal-summary" data-tutorial="legal-summary">
         <strong>In short:</strong> {APP_NAME} is a free password vault provided “as is”. You're responsible
         for keeping your master password, your local share file, your authenticator and your Google account safe.
         If you lose enough of them, nobody, including us, can open your vault. Please keep separate backups of
@@ -20,7 +20,7 @@ export default function TermsOfService() {
         <Link to="/privacy">Privacy Policy</Link>. If you don't agree, don't use the Service.
       </p>
 
-      <h2 id="service">2. The Service</h2>
+      <h2 id="service" data-tutorial="terms-service">2. The Service</h2>
       <p>
         {APP_NAME} stores login credentials in a vault whose master key is split with Shamir Secret Sharing
         into three shares. One share is kept as a file in your Google Drive, one in our database, and one is

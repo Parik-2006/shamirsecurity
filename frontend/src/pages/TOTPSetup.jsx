@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { FlowBrand } from '../components/Brand';
+import AuthLayout, { AuthPage } from '../components/AuthLayout';
+import Tutorial from '../components/Tutorial';
 import { motion, AnimatePresence } from 'framer-motion';
 import { QRCodeSVG } from 'qrcode.react';
 
@@ -39,12 +40,13 @@ const CopyIcon = () => (
 function QRCodeDisplay({ uri }) {
   return (
     <motion.div
+      className="sv-mfa-qr-box"
       initial={{ opacity: 0, scale: 0.9 }}
       animate={{ opacity: 1, scale: 1 }}
       transition={{ duration: 0.4 }}
       style={{
-        width: 220, height: 220, margin: '0 auto 24px',
-        padding: 12,
+        width: 'clamp(202px, 30dvh, 208px)', height: 'clamp(202px, 30dvh, 208px)', margin: '0 auto clamp(10px, 1.5dvh, 18px)',
+        padding: 9,
         borderRadius: 16, overflow: 'hidden',
         border: '1.5px solid rgba(90,210,190,0.3)',
         boxShadow: '0 0 32px rgba(90,210,190,0.15)',
@@ -57,7 +59,7 @@ function QRCodeDisplay({ uri }) {
       {uri ? (
         <QRCodeSVG 
           value={uri} 
-          size={196}
+          size={180}
           level="H"
           includeMargin={false}
           imageSettings={{
@@ -169,7 +171,7 @@ export function TOTPInput({ value, onChange, onSubmit, loading }) {
 }
 
 // ─── Main TOTP Setup Component ──────────────────────────────────────────────
-export default function TOTPSetup({ onBack, onComplete, sessionToken, initialStep, loggedUserName, stepupId }) {
+export default function TOTPSetup({ onBack, onComplete, sessionToken, initialStep, loggedUserName, stepupId, backLabel = 'Back to Login' }) {
   // share-verified token: from the unlock flow, or re-issued after the Google step-up
   const [token,          setToken]          = useState(sessionToken || '');
   const [step,           setStep]           = useState(initialStep || 'enter-username'); // enter-username | setup | verify | done
@@ -254,6 +256,7 @@ export default function TOTPSetup({ onBack, onComplete, sessionToken, initialSte
       if (!token) { setError('Session missing. Please unlock again.'); return; }
       const data = await apiPost('/api/unlock/complete', { session_token: token, totp_code: totpCode });
       if (data.status === 'success') {
+        window.dispatchEvent(new CustomEvent('sv:tutorial-finish', { detail: { id: 'mfa-setup' } }));
         if (onComplete) onComplete(data);
         else setStep('done');
       } else {
@@ -273,257 +276,164 @@ export default function TOTPSetup({ onBack, onComplete, sessionToken, initialSte
 
   return (
     <motion.div
-      initial={{ opacity: 0, scale: 0.97 }}
+      initial={{ opacity: 0, scale: 0.99 }}
       animate={{ opacity: 1, scale: 1 }}
-      exit={{ opacity: 0, scale: 1.03 }}
-      transition={{ duration: 0.4, ease: 'anticipate' }}
+      exit={{ opacity: 0, scale: 1.01 }}
+      transition={{ duration: 0.3 }}
       className="sv-mfa-page"
-      style={{
-        minHeight: '100vh', minWidth: '100vw', width: '100%',
-        background: 'var(--bg-base)', position: 'absolute',
-        top: 0, left: 0, zIndex: 0, overflow: 'hidden',
-        display: 'flex', alignItems: 'center', justifyContent: 'center',
-      }}
     >
-      {/* Ambient glow */}
-      <div style={{
-        position: 'fixed', top: '-20%', left: '40%',
-        width: '60vw', height: '60vw', borderRadius: '50%',
-        background: 'radial-gradient(circle, rgba(90,210,190,0.04) 0%, transparent 65%)',
-        pointerEvents: 'none', zIndex: 0,
-      }} />
-
-      <button
-        onClick={onBack}
-        className="sv-mfa-back"
-        style={{
-          position: 'fixed', top: 24, left: 24, zIndex: 20,
-          background: 'rgba(13,16,20,0.9)', color: 'var(--gold)',
-          border: '1px solid rgba(255,215,80,0.25)', borderRadius: 10,
-          fontWeight: 600, fontSize: 14, padding: '10px 20px',
-          boxShadow: '0 2px 16px rgba(0,0,0,0.4)', cursor: 'pointer',
-          backdropFilter: 'blur(12px)',
-        }}
-      >
-        ← Back to Vault
-      </button>
-
-      <div style={{ position: 'relative', zIndex: 2, width: '100%', maxWidth: 480, padding: '0 24px' }}>
-        {/* Header */}
-        <div style={{ textAlign: 'center', marginBottom: 32 }}>
-          <motion.div
-            animate={{ boxShadow: ['0 0 16px rgba(90,210,190,0.1)', '0 0 36px rgba(90,210,190,0.25)', '0 0 16px rgba(90,210,190,0.1)'] }}
-            transition={{ duration: 3, repeat: Infinity }}
-            style={{
-              width: 64, height: 64, borderRadius: 18,
-              background: 'rgba(90,210,190,0.08)',
-              border: '1px solid rgba(90,210,190,0.25)',
-              display: 'flex', alignItems: 'center', justifyContent: 'center',
-              margin: '0 auto 18px', color: '#5ad2be',
-            }}
+      <AuthPage>
+        <div className="sv-mfa-wrap">
+          <AuthLayout
+            heading="MFA Protection"
+            lead="Add a time-based authenticator check to your vault. Your code changes every 30 seconds and helps protect access if a password is exposed."
+            points={[
+              { icon: 'phone', title: 'Authenticator app', text: 'Use a trusted app to scan the setup code and generate sign-in codes.' },
+              { icon: 'lock', title: 'Identity checks stay in place', text: 'Setup still requires your vault session and Google confirmation when requested.' },
+            ]}
           >
-            <ShieldIcon />
-          </motion.div>
-          <h1 style={{
-            fontFamily: 'var(--font-display)', fontWeight: 800,
-            fontSize: '1.8rem', color: '#5ad2be', letterSpacing: '0.03em', margin: 0,
-          }}>
-            MFA Protection
-          </h1>
-          <p style={{ marginTop: 8, color: 'var(--text-muted)', fontSize: '0.75rem', letterSpacing: '0.1em', textTransform: 'uppercase' }}>
-            Google Authenticator · ShamirVault
-          </p>
-        </div>
+            <div className="sv-mfa-toolbar">
+              <button type="button" onClick={onBack} className="sv-btn sv-btn-ghost sv-auth-back">{backLabel}</button>
+              <Tutorial
+                id="mfa-setup"
+                title="Authenticator setup"
+                autoStart={!new URLSearchParams(window.location.search).has('stepup_id')}
+                steps={[
+                  { title: 'Use your vault username', text: 'Enter the same username used for this vault. Setup still checks your unlocked session, password verification and Google identity when required.', target: '[data-tutorial="mfa-username"]' },
+                  { title: 'Start protected setup', text: 'This button requests authenticator setup. If prompted, confirm the Google account that holds your Drive share.', target: '[data-tutorial="mfa-start"]' },
+                  { title: 'Scan the setup code', text: 'Scan the QR code in your authenticator app, or enter its setup key manually. Keep the setup key private.', target: '[data-tutorial="mfa-qr-guidance"]' },
+                  { title: 'Continue to verification', text: 'After scanning the setup code, choose Confirm Setup to move to code verification.', target: '[data-tutorial="mfa-confirm"]' },
+                  { title: 'Enter the current code', text: 'Use the current six-digit code from the app. The code changes regularly; the tour does not read or retain it.', target: '[data-tutorial="mfa-code-guidance"]' },
+                  { title: 'Verify enrollment', text: 'Submit the code to enable MFA. Invalid, expired or replayed codes are rejected by existing server checks.', target: '[data-tutorial="mfa-verify"]' },
+                  { title: 'Setup complete', text: 'After successful verification, your authenticator is linked. You will need its current code when unlocking the vault.' },
+                ]}
+              />
+            </div>
 
-        <FlowBrand />
-        <div className="sv-card" style={{ padding: '32px 28px', position: 'relative', overflow: 'hidden' }}>
-          {/* Accent line */}
-          <div style={{
-            position: 'absolute', top: 0, left: 0, right: 0, height: 2,
-            background: 'linear-gradient(90deg, transparent, rgba(90,210,190,0.5), transparent)',
-          }} />
+            <div className="sv-card sv-auth-card sv-mfa-card">
+              <div className="sv-auth-card-accent" style={{ background: 'linear-gradient(90deg, transparent, rgba(90,210,190,0.5), transparent)' }} />
+              <div className="sv-auth-title">
+                <span className="sv-mfa-shield" aria-hidden="true"><ShieldIcon /></span>
+                <span><h2>MFA Protection</h2><p>Authenticator enrollment | RFC 6238</p></span>
+              </div>
 
-          <AnimatePresence mode="wait">
-            {/* Step 1: Enter Username */}
-            {step === 'enter-username' && (
-              <motion.div key="username" initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -16 }}>
-                <p style={{ color: 'var(--text-secondary)', fontSize: 13, marginBottom: 16, lineHeight: 1.6, opacity: 0.9 }}>
-                  Add an extra layer of security to your vault. Scan the code with <strong style={{color:'var(--gold)'}}>Google Authenticator</strong> to enable Multi-Factor Authentication.
-                </p>
-                
-                <div style={{ 
-                  marginBottom: 20, padding: 12, borderRadius: 8, 
-                  background: 'rgba(255,215,80,0.05)', border: '1px solid rgba(255,215,80,0.15)' 
-                }}>
-                  <p style={{ color: 'var(--gold)', fontSize: 11, fontWeight: 600, letterSpacing: '0.05em' }}>
-                    ⚠️ IMPORTANT: Enter the EXACT same username you used for your vault.
-                  </p>
-                </div>
-
-                <div style={{ marginBottom: 20 }}>
-                  <label className="sv-label">Username</label>
-                  <input
-                    className="sv-input"
-                    type="text"
-                    placeholder="your_username"
-                    value={username}
-                    onChange={e => setUsername(e.target.value)}
-                    onKeyDown={e => e.key === 'Enter' && handleSetup()}
-                  />
-                </div>
-                <motion.button
-                  whileHover={{ scale: 1.02 }} whileTap={{ scale: 0.98 }}
-                  className="sv-btn sv-btn-primary sv-btn-full"
-                  onClick={handleSetup}
-                  disabled={loading}
-                  style={{ background: 'linear-gradient(135deg, #5ad2be, #26a89a)', borderColor: '#5ad2be' }}
-                >
-                  {loading ? <span className="sv-spinner" style={{ borderTopColor: '#0d0f12' }} /> : <QRIcon />}
-                  {loading ? 'Generating Secret…' : 'Setup Authenticator'}
-                </motion.button>
-              </motion.div>
-            )}
-
-            {/* Step 2: Show QR + secret */}
-            {step === 'setup' && (
-              <motion.div key="setup" initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -16 }}>
-                <p style={{ color: 'var(--text-secondary)', fontSize: 13, marginBottom: 20, textAlign: 'center', lineHeight: 1.6 }}>
-                  Scan this QR code with <strong style={{ color: 'var(--gold)' }}>Google Authenticator</strong>.
-                </p>
-
-                {provisioningUri && <QRCodeDisplay uri={provisioningUri} />}
-
-                <div style={{ textAlign: 'center', marginBottom: 20 }}>
-                  <p style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 8 }}>Or enter this code manually:</p>
-                  <div style={{
-                    display: 'flex', alignItems: 'center', gap: 8,
-                    justifyContent: 'center', flexWrap: 'wrap',
-                  }}>
-                    <code style={{
-                      background: 'rgba(13,16,20,0.9)', padding: '6px 12px',
-                      borderRadius: 6, border: '1px solid rgba(255,215,80,0.2)',
-                      fontSize: 12, color: 'var(--gold)', letterSpacing: '0.15em',
-                      fontFamily: 'monospace',
-                    }}>{totpSecret}</code>
-                    <button
-                      onClick={copySecret}
-                      style={{
-                        background: 'transparent', border: '1px solid rgba(255,215,80,0.2)',
-                        borderRadius: 6, padding: '6px 10px', cursor: 'pointer',
-                        color: copied ? 'var(--success)' : 'var(--text-muted)',
-                        transition: 'all 0.2s',
-                      }}
+              <AnimatePresence mode="wait">
+                {step === 'enter-username' && (
+                  <motion.div key="username" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -12 }}>
+                    <p style={{ color: 'var(--text-secondary)', fontSize: 13, marginBottom: 14, lineHeight: 1.6 }}>
+                      Add an extra layer of security to your vault with an authenticator app.
+                    </p>
+                    <div className="sv-mfa-warning">
+                      <p>IMPORTANT: Enter the exact same username you used for your vault.</p>
+                    </div>
+                    <div style={{ marginBottom: 16 }}>
+                      <label className="sv-label" htmlFor="mfa-username">Username</label>
+                      <input
+                        id="mfa-username"
+                        data-tutorial="mfa-username"
+                        className="sv-input"
+                        type="text"
+                        placeholder="your_username"
+                        value={username}
+                        onChange={e => setUsername(e.target.value)}
+                        onKeyDown={e => e.key === 'Enter' && handleSetup()}
+                        autoComplete="username"
+                      />
+                    </div>
+                    <motion.button
+                      whileHover={{ scale: 1.02 }} whileTap={{ scale: 0.98 }}
+                      className="sv-btn sv-btn-primary sv-btn-full"
+                      data-tutorial="mfa-start"
+                      onClick={handleSetup}
+                      disabled={loading}
+                      style={{ background: 'linear-gradient(135deg, #5ad2be, #26a89a)', borderColor: '#5ad2be' }}
                     >
-                      {copied ? <CheckIcon /> : <CopyIcon />}
-                    </button>
-                  </div>
-                </div>
+                      {loading ? <span className="sv-spinner" style={{ borderTopColor: '#0d0f12' }} /> : <QRIcon />}
+                      {loading ? 'Generating secret...' : 'Setup Authenticator'}
+                    </motion.button>
+                  </motion.div>
+                )}
 
-                <motion.button
-                  whileHover={{ scale: 1.02 }} whileTap={{ scale: 0.98 }}
-                  className="sv-btn sv-btn-primary sv-btn-full"
-                  onClick={() => { setStep('verify'); setTotpCode(''); }}
-                  style={{ background: 'linear-gradient(135deg, #5ad2be, #26a89a)', borderColor: '#5ad2be' }}
-                >
-                  <PhoneIcon />
-                  Confirm Setup
-                </motion.button>
-              </motion.div>
-            )}
+                {step === 'setup' && (
+                  <motion.div key="setup" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -12 }}>
+                    <p data-tutorial="mfa-qr-guidance" style={{ color: 'var(--text-secondary)', fontSize: 13, marginBottom: 12, textAlign: 'center', lineHeight: 1.55 }}>
+                      Scan this QR code with your authenticator app. Keep the setup key private.
+                    </p>
+                    {provisioningUri && <QRCodeDisplay uri={provisioningUri} />}
+                    <div style={{ textAlign: 'center', marginBottom: 14 }}>
+                      <p style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 7 }}>Or enter this code manually:</p>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, justifyContent: 'center', flexWrap: 'wrap' }}>
+                        <code style={{ background: 'rgba(13,16,20,0.9)', padding: '6px 12px', borderRadius: 6, border: '1px solid rgba(255,215,80,0.2)', fontSize: 12, color: 'var(--gold)', letterSpacing: '0.15em', fontFamily: 'monospace' }}>{totpSecret}</code>
+                        <button type="button" onClick={copySecret} aria-label="Copy authenticator setup key" style={{ background: 'transparent', border: '1px solid rgba(255,215,80,0.2)', borderRadius: 6, padding: '6px 10px', cursor: 'pointer', color: copied ? 'var(--success)' : 'var(--text-muted)', transition: 'all 0.2s' }}>
+                          {copied ? <CheckIcon /> : <CopyIcon />}
+                        </button>
+                      </div>
+                    </div>
+                    <motion.button
+                      whileHover={{ scale: 1.02 }} whileTap={{ scale: 0.98 }}
+                      className="sv-btn sv-btn-primary sv-btn-full"
+                      data-tutorial="mfa-confirm"
+                      onClick={() => { setStep('verify'); setTotpCode(''); }}
+                      style={{ background: 'linear-gradient(135deg, #5ad2be, #26a89a)', borderColor: '#5ad2be' }}
+                    >
+                      <PhoneIcon /> Confirm Setup
+                    </motion.button>
+                  </motion.div>
+                )}
 
-            {/* Step 3: Verify TOTP */}
-            {step === 'verify' && (
-              <motion.div key="verify" initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -16 }}>
-                <div style={{ textAlign: 'center', marginBottom: 20 }}>
-                  <div style={{ color: '#5ad2be', display: 'flex', justifyContent: 'center', marginBottom: 12 }}>
-                    <PhoneIcon />
-                  </div>
-                  <p style={{ color: 'var(--text-secondary)', fontSize: 14, marginBottom: 4 }}>
-                    Enter the 6-digit code from your app.
-                  </p>
-                  <p style={{ color: 'var(--text-muted)', fontSize: 11 }}>Code refreshes every 30 seconds</p>
-                </div>
+                {step === 'verify' && (
+                  <motion.div key="verify" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -12 }}>
+                    <div style={{ textAlign: 'center', marginBottom: 16 }}>
+                      <div style={{ color: '#5ad2be', display: 'flex', justifyContent: 'center', marginBottom: 8 }}><PhoneIcon /></div>
+                      <p data-tutorial="mfa-code-guidance" style={{ color: 'var(--text-secondary)', fontSize: 13, marginBottom: 3 }}>Enter the 6-digit code from your app.</p>
+                      <p style={{ color: 'var(--text-muted)', fontSize: 11 }}>Code refreshes every 30 seconds</p>
+                    </div>
+                    <div style={{ marginBottom: 18 }}>
+                      <TOTPInput value={totpCode} onChange={setTotpCode} onSubmit={handleVerify} loading={loading} />
+                    </div>
+                    <motion.button
+                      whileHover={{ scale: 1.02 }} whileTap={{ scale: 0.98 }}
+                      className="sv-btn sv-btn-primary sv-btn-full"
+                      data-tutorial="mfa-verify"
+                      onClick={handleVerify}
+                      disabled={loading || totpCode.length < 6}
+                      style={{ background: 'linear-gradient(135deg, #5ad2be, #26a89a)', borderColor: '#5ad2be' }}
+                    >
+                      {loading ? <span className="sv-spinner" style={{ borderTopColor: '#0d0f12' }} /> : null}
+                      {loading ? 'Verifying...' : 'Verify & Enable'}
+                    </motion.button>
+                    <button type="button" onClick={() => setStep('setup')} className="sv-mfa-back-qr">Back to QR code</button>
+                  </motion.div>
+                )}
 
-                <div style={{ marginBottom: 24 }}>
-                  <TOTPInput
-                    value={totpCode}
-                    onChange={setTotpCode}
-                    onSubmit={handleVerify}
-                    loading={loading}
-                  />
-                </div>
+                {step === 'done' && (
+                  <motion.div key="done" initial={{ opacity: 0, scale: 0.98 }} animate={{ opacity: 1, scale: 1 }} style={{ textAlign: 'center', padding: '8px 0' }}>
+                    <div className="sv-mfa-done-icon"><CheckIcon /></div>
+                    <h3 style={{ color: 'var(--success)', fontFamily: 'var(--font-display)', fontSize: 21, marginBottom: 7 }}>MFA Active!</h3>
+                    <p style={{ color: 'var(--text-secondary)', fontSize: 13, lineHeight: 1.6, marginBottom: 18 }}>
+                      Multi-Factor Authentication is now linked to your vault. You will need your authenticator app every time you unlock.
+                    </p>
+                    <button type="button" className="sv-btn sv-btn-primary sv-btn-full" onClick={onBack}>Return to Home</button>
+                  </motion.div>
+                )}
+              </AnimatePresence>
 
-                <motion.button
-                  whileHover={{ scale: 1.02 }} whileTap={{ scale: 0.98 }}
-                  className="sv-btn sv-btn-primary sv-btn-full"
-                  onClick={handleVerify}
-                  disabled={loading || totpCode.length < 6}
-                  style={{ background: 'linear-gradient(135deg, #5ad2be, #26a89a)', borderColor: '#5ad2be' }}
-                >
-                  {loading ? <span className="sv-spinner" style={{ borderTopColor: '#0d0f12' }} /> : null}
-                  {loading ? 'Verifying…' : 'Verify & Enable'}
-                </motion.button>
-
-                <button
-                  onClick={() => setStep('setup')}
-                  style={{ width: '100%', marginTop: 12, background: 'transparent', border: 'none', color: 'var(--text-muted)', fontSize: 12, cursor: 'pointer', textDecoration: 'underline' }}
-                >
-                  ← Back to QR code
-                </button>
-              </motion.div>
-            )}
-
-            {/* Step 4: Done */}
-            {step === 'done' && (
-              <motion.div key="done" initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} style={{ textAlign: 'center', padding: '16px 0' }}>
-                <motion.div
-                  animate={{ scale: [1, 1.1, 1], boxShadow: ['0 0 0 rgba(62,207,142,0)', '0 0 32px rgba(62,207,142,0.3)', '0 0 0 rgba(62,207,142,0)'] }}
-                  transition={{ duration: 1.2, repeat: 2 }}
-                  style={{
-                    width: 72, height: 72, borderRadius: '50%',
-                    background: 'rgba(62,207,142,0.12)', border: '2.5px solid var(--success)',
-                    display: 'flex', alignItems: 'center', justifyContent: 'center',
-                    margin: '0 auto 20px', color: 'var(--success)',
-                  }}
-                >
-                  <div style={{ transform: 'scale(1.4)' }}><CheckIcon /></div>
-                </motion.div>
-                <h3 style={{ color: 'var(--success)', fontFamily: 'var(--font-display)', fontSize: 22, marginBottom: 8 }}>
-                  MFA Active!
-                </h3>
-                <p style={{ color: 'var(--text-secondary)', fontSize: 14, lineHeight: 1.65, marginBottom: 24 }}>
-                  Multi-Factor Authentication is now linked to your vault.
-                  You'll need your authenticator app every time you unlock.
-                </p>
-                <motion.button
-                  whileHover={{ scale: 1.02 }} whileTap={{ scale: 0.98 }}
-                  className="sv-btn sv-btn-primary sv-btn-full"
-                  onClick={onBack}
-                >
-                  Return to Home
-                </motion.button>
-              </motion.div>
-            )}
-          </AnimatePresence>
-
-          {/* Error */}
-          <AnimatePresence>
-            {error && (
-              <motion.div
-                initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} exit={{ opacity: 0, height: 0 }}
-                className="sv-alert sv-alert-error"
-                style={{ marginTop: 16 }}
-              >
-                <span>⚠</span><span>{error}</span>
-              </motion.div>
-            )}
-          </AnimatePresence>
+              <AnimatePresence>
+                {error && (
+                  <motion.div
+                    initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} exit={{ opacity: 0, height: 0 }}
+                    className="sv-alert sv-alert-error"
+                    style={{ marginTop: 14 }}
+                    role="alert"
+                  >
+                    <span aria-hidden="true">!</span><span>{error}</span>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
+          </AuthLayout>
         </div>
-
-        <p style={{ textAlign: 'center', marginTop: 16, color: 'var(--text-muted)', fontSize: '0.65rem', letterSpacing: '0.1em', textTransform: 'uppercase' }}>
-          TOTP Protection · RFC 6238 Standard
-        </p>
-      </div>
+      </AuthPage>
     </motion.div>
   );
 }

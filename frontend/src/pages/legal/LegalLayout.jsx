@@ -2,6 +2,7 @@ import React, { useEffect } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import './legal.css';
 import { BrandMark } from '../../components/Brand';
+import Tutorial from '../../components/Tutorial';
 
 // One place for the public identity used by both legal pages and the footer.
 export const APP_NAME = 'ShamirSecurity';
@@ -36,9 +37,22 @@ export default function LegalLayout({ title, children }) {
           {APP_NAME}
         </Link>
         <nav className="legal-nav" aria-label="Legal">
-          <Link to="/" >Home</Link>
+          <Link to="/" data-tutorial="legal-home">Home</Link>
           <Link to="/privacy" aria-current={pathname === '/privacy' ? 'page' : undefined}>Privacy Policy</Link>
           <Link to="/terms" aria-current={pathname === '/terms' ? 'page' : undefined}>Terms of Service</Link>
+          <Tutorial
+            id={`legal-${title.toLowerCase().replace(/\s+/g, '-')}`}
+            title={`${title} guide`}
+            steps={title === 'Privacy Policy' ? [
+              { title: 'Privacy overview', text: 'Start with the summary, then review the sections on data processing, Google Drive access, retention and security.', target: '[data-tutorial="legal-summary"]' },
+              { title: 'Navigate the policy', text: 'Use the contents list to jump directly to a topic. The page updates the URL fragment for the selected section.', target: '[data-tutorial="legal-toc"]' },
+              { title: 'Return to ShamirSecurity', text: 'Use Home to return to the vault application.', target: '[data-tutorial="legal-home"]' },
+            ] : [
+              { title: 'Terms summary', text: 'The summary covers the service, your security responsibilities and the key material you need to retain.', target: '[data-tutorial="legal-summary"]' },
+              { title: 'Review the service terms', text: 'The sections below explain eligibility, account responsibilities and service limits.', target: '[data-tutorial="terms-service"]' },
+              { title: 'Return to ShamirSecurity', text: 'Use Home to return to the vault application.', target: '[data-tutorial="legal-home"]' },
+            ]}
+          />
         </nav>
       </header>
 

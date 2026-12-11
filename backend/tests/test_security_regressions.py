@@ -338,12 +338,13 @@ def test_security_headers_present(client):
 
 # S15 — weak PBKDF2: test_crypto.py::test_S15_new_files_use_v2_format_with_stronger_kdf
 
-# S16 — real secret committed in backend/.env.example ----------------------------------
+# S16 — env examples contain no real values; production env is not tracked ------------
 def test_S16_env_examples_contain_no_real_values():
-    for rel in ("backend/.env.example", "frontend/.env.example", "frontend/.env.production"):
+    for rel in ("backend/.env.example", "frontend/.env.example"):
         txt = read(rel)
         assert "eyJ" not in txt and "onrender" not in txt, rel
         assert not re.search(r"=[A-Za-z0-9+/_-]{40,}={0,2}\s*$", txt, re.M), rel
+    assert not os.path.exists(os.path.join(REPO, "frontend/.env.production"))
 
 
 # S17 — random fallback secrets --------------------------------------------------------

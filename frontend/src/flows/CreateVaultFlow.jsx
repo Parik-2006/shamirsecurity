@@ -45,6 +45,7 @@ export default function CreateVaultFlow({
       <div style={{ marginBottom: 'clamp(10px, 1.8dvh, 16px)' }}>
         <label className="sv-label" htmlFor="login-username">Username</label>
         <input
+          data-tutorial="home-username"
           className="sv-input" type="text" id="login-username"
           name="username" placeholder="your_username" autoComplete="username"
           value={username} onChange={e => setUsername(e.target.value)}
@@ -55,6 +56,7 @@ export default function CreateVaultFlow({
       <div style={{ marginBottom: 'clamp(14px, 2.4dvh, 22px)' }}>
         <label className="sv-label" htmlFor="login-password">Master Password</label>
         <input
+          data-tutorial="home-master-password"
           className="sv-input" type="password" id="login-password"
           name="password" placeholder="••••••••••••" autoComplete="current-password"
           value={password} onChange={e => setPassword(e.target.value)}
@@ -79,6 +81,7 @@ export default function CreateVaultFlow({
         whileHover={{ scale: 1.02, boxShadow: '0 4px 24px rgba(255,215,80,0.3)' }}
         whileTap={{ scale: 0.98 }}
         className="sv-btn sv-btn-primary sv-btn-full"
+        data-tutorial="home-create-vault"
         onClick={onCreateVault} disabled={loading}
         style={{ height: 'clamp(42px, 5.6dvh, 48px)', marginBottom: 8 }}
       >
@@ -90,6 +93,7 @@ export default function CreateVaultFlow({
         whileHover={{ scale: 1.02 }}
         whileTap={{ scale: 0.98 }}
         className="sv-btn sv-btn-secondary sv-btn-full"
+        data-tutorial="home-unlock-vault"
         onClick={onUnlockLogin} disabled={loading}
         style={{ height: 'clamp(42px, 5.6dvh, 48px)' }}
       >

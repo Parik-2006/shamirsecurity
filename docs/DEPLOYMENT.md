@@ -184,5 +184,6 @@ backend/.venv/Scripts/pip install -r backend/requirements.txt -r backend/require
 backend/.venv/Scripts/python -m pytest            # from backend/
 # run against a NON-production Supabase project only:
 set env vars (backend/.env.example) and: backend/.venv/Scripts/python backend/app.py   # :8080
-cd frontend && npm ci && npm run dev               # :3000, proxies /api → :8080
+cd frontend && npm ci && npm test && npm run lint && npm run build
+cd frontend && npm run dev                        # :3000, proxies /api → :8080
 ```

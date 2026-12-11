@@ -1,5 +1,6 @@
 import React, { useState, useRef } from 'react';
 import AuthLayout, { AuthPage } from '../components/AuthLayout';
+import Tutorial from '../components/Tutorial';
 import { motion, AnimatePresence } from 'framer-motion';
 import { TOTPInput } from '../pages/TOTPSetup';
 
@@ -51,12 +52,12 @@ const TOTP_COPY = {
 
 const MAX_SHARE_BYTES = 64 * 1024;
 
-export default function NormalUnlockFlow({ username, password, onUnlock, onBack, onGoToSetupMFA }) {
-  const [step, setStep] = useState(0); // 0: upload, 1: totp
+export default function NormalUnlockFlow({ username, password, onUnlock, onBack, onGoToSetupMFA, initialStep = 0, initialSessionToken = '' }) {
+  const [step, setStep] = useState(initialStep); // 0: upload, 1: totp
   const [localShare, setLocalShare] = useState(null);
   const [fileName, setFileName] = useState('');
   const [dragOver, setDragOver] = useState(false);
-  const [sessionToken, setSessionToken] = useState('');
+  const [sessionToken, setSessionToken] = useState(initialSessionToken);
   const [totpCode, setTotpCode] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -113,6 +114,7 @@ export default function NormalUnlockFlow({ username, password, onUnlock, onBack,
     try {
       const data = await apiPost('/api/unlock/complete', { session_token: sessionToken, totp_code: totpCode });
       if (data.status === 'success' && data.vault_token) {
+        window.dispatchEvent(new CustomEvent('sv:tutorial-finish', { detail: { id: 'normal-unlock' } }));
         onUnlock(data.vault_token, data.username || username, data.expires_in);
       } else {
         setError(data.message || 'TOTP verification failed.');
@@ -127,9 +129,25 @@ export default function NormalUnlockFlow({ username, password, onUnlock, onBack,
   return (
     <AuthPage>
       <AuthLayout heading="Unlock your vault" lead={copy.lead} points={copy.points}>
-        <button className="sv-btn sv-btn-ghost sv-auth-back" onClick={step === 0 ? onBack : () => { setStep(0); setTotpCode(''); setError(''); }}>
-          <ArrowLeftIcon /> {step === 0 ? 'Back to login' : 'Back'}
-        </button>
+        <div className="sv-flow-tools">
+          <button className="sv-btn sv-btn-ghost sv-auth-back" onClick={step === 0 ? onBack : () => { setStep(0); setTotpCode(''); setError(''); }}>
+            <ArrowLeftIcon /> {step === 0 ? 'Back to login' : 'Back'}
+          </button>
+          <Tutorial
+            id="normal-unlock"
+            title={step === 0 ? 'Local share verification' : 'Authenticator verification'}
+            autoStart={step === 0}
+            steps={step === 0 ? [
+              { title: 'Choose your local share', text: 'Select or drag the local_share.enc file you downloaded. The app accepts .enc and .txt files up to 64 KB. File contents are not saved by the tutorial.', target: '[data-tutorial="unlock-file"]' },
+              { title: 'Verify the share', text: 'The server checks the encrypted share with your username and master password before proceeding. A single share alone cannot rebuild your vault key.', target: '[data-tutorial="unlock-verify"]' },
+              { title: 'Continue with MFA', text: 'After the share is verified, enter the current six-digit code from your authenticator app to complete unlock.' },
+            ] : [
+              { title: 'Open your authenticator', text: 'Use the authenticator app linked to this vault and enter its current six-digit code. The code refreshes about every 30 seconds.', target: '[data-tutorial="unlock-code-guidance"]' },
+              { title: 'Unlock the vault', text: 'The vault opens after the server accepts the current code. Invalid, expired and replayed codes remain rejected.', target: '[data-tutorial="unlock-complete"]' },
+              { title: 'Authenticator setup', text: 'If this vault needs authenticator setup, use the setup link. Google confirmation and the existing identity checks still apply.', target: '[data-tutorial="unlock-mfa-setup"]' },
+            ]}
+          />
+        </div>
 
         <div className="sv-card sv-auth-card">
           <div className="sv-auth-card-accent" style={{ background: 'linear-gradient(90deg, transparent, rgba(255,215,80,0.5), transparent)' }} />
@@ -147,6 +165,7 @@ export default function NormalUnlockFlow({ username, password, onUnlock, onBack,
               <motion.div key="upload" initial={{ opacity: 0, x: -20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 20 }}>
                 <div
                   className="sv-dropzone"
+                  data-tutorial="unlock-file"
                   data-state={zoneState}
                   role="button"
                   tabIndex={0}
@@ -183,7 +202,7 @@ export default function NormalUnlockFlow({ username, password, onUnlock, onBack,
                     )}
                   </div>
                 </div>
-                <button className="sv-btn sv-btn-primary sv-btn-full" onClick={handleVerifyShare} disabled={loading || !localShare} aria-busy={loading}>
+                <button className="sv-btn sv-btn-primary sv-btn-full" data-tutorial="unlock-verify" onClick={handleVerifyShare} disabled={loading || !localShare} aria-busy={loading}>
                   {loading ? <><span className="sv-spinner" /> Verifying…</> : 'Verify Share'}
                 </button>
               </motion.div>
@@ -191,18 +210,19 @@ export default function NormalUnlockFlow({ username, password, onUnlock, onBack,
               <motion.div key="totp" initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -20 }}>
                 {info && <div className="sv-alert sv-alert-success" style={{ marginBottom: 14, fontSize: 12.5 }}>{info}</div>}
 
-                <p style={{ color: 'var(--text-secondary)', fontSize: 14, margin: '0 0 12px', textAlign: 'center' }}>
+                <p data-tutorial="unlock-code-guidance" style={{ color: 'var(--text-secondary)', fontSize: 14, margin: '0 0 12px', textAlign: 'center' }}>
                   Enter your <span style={{ color: 'var(--gold)', fontWeight: 700 }}>Google Authenticator</span> code
                 </p>
                 <div style={{ marginBottom: 16 }}>
                   <TOTPInput value={totpCode} onChange={setTotpCode} onSubmit={handleUnlockComplete} loading={loading} />
                 </div>
 
-                <button className="sv-btn sv-btn-primary sv-btn-full" onClick={handleUnlockComplete} disabled={loading || totpCode.length < 6} aria-busy={loading}>
+                <button className="sv-btn sv-btn-primary sv-btn-full" data-tutorial="unlock-complete" onClick={handleUnlockComplete} disabled={loading || totpCode.length < 6} aria-busy={loading}>
                   {loading ? <><span className="sv-spinner" /> Unlocking…</> : 'Unlock Vault'}
                 </button>
 
                 <button
+                  data-tutorial="unlock-mfa-setup"
                   onClick={() => onGoToSetupMFA(sessionToken)}
                   style={{ width: '100%', marginTop: 12, background: 'none', border: 'none', color: 'var(--gold)', fontSize: 12, cursor: 'pointer', textDecoration: 'underline', padding: 4 }}
                 >

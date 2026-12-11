@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { BrandMark } from './components/Brand';
 import EntryActions from './components/EntryActions';
+import Tutorial from './components/Tutorial';
 import { useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { ServiceLogo, VaultPageCyberBg } from './VaultShared';
@@ -76,6 +77,12 @@ function PasswordCell({ password }) {
   const [visible, setVisible] = useState(false);
   const [copied,  setCopied]  = useState(false);
 
+  useEffect(() => {
+    const hideDuringTutorial = () => setVisible(false);
+    window.addEventListener('sv:tutorial-start', hideDuringTutorial);
+    return () => window.removeEventListener('sv:tutorial-start', hideDuringTutorial);
+  }, []);
+
   const copy = () => {
     navigator.clipboard.writeText(password).then(() => {
       setCopied(true); setTimeout(() => setCopied(false), 1500);
@@ -97,7 +104,7 @@ function PasswordCell({ password }) {
         {visible ? password : '••••••••••'}
       </code>
 
-      <button onClick={() => setVisible(v => !v)}
+      <button data-tutorial="vault-password-visibility" onClick={() => setVisible(v => !v)}
         title={visible ? 'Hide' : 'Show'}
         style={{
           background: 'var(--bg-elevated)', border: '1px solid var(--border-subtle)',
@@ -109,7 +116,7 @@ function PasswordCell({ password }) {
         {visible ? <EyeOffIcon /> : <EyeIcon />}
       </button>
 
-      <button onClick={copy} title="Copy"
+      <button data-tutorial="vault-password-copy" onClick={copy} title="Copy"
         style={{
           background: copied ? 'rgba(62,207,142,0.1)' : 'var(--bg-elevated)',
           border: `1px solid ${copied ? 'rgba(62,207,142,0.3)' : 'var(--border-subtle)'}`,
@@ -128,6 +135,7 @@ function PasswordCell({ password }) {
 function StatCard({ icon, value, label, color = 'var(--gold)', delay = 0, pulse = false }) {
   return (
     <motion.div
+      data-tutorial={`vault-stat-${label.toLowerCase().replace(/\s+/g, '-')}`}
       initial={{ opacity: 0, y: 16 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ delay, duration: 0.4 }}
@@ -304,7 +312,26 @@ export default function VaultPage({ username: propUser, vaultToken: propToken, o
               <span style={{ color: 'var(--gold)', fontWeight: 700 }}>{username}</span>
             </div>
 
+            <Tutorial
+              id="vault-dashboard"
+              title="Vault dashboard"
+              steps={[
+                { title: 'Stored Secrets', text: 'This counter shows how many encrypted credentials are stored in your vault.', target: '[data-tutorial="vault-stat-stored-secrets"]' },
+                { title: 'Vault Status', text: 'The status indicator reflects the active vault view.', target: '[data-tutorial="vault-stat-vault-status"]' },
+                { title: 'Shamir threshold', text: 'The 2-of-3 threshold means any two shares rebuild the vault key. You do not need all three shares.', target: '[data-tutorial="vault-stat-shamir-threshold"]' },
+                { title: 'Add a credential', text: 'Open the credential form to save a service name, optional username and password.', target: '[data-tutorial="vault-add-credential"]' },
+                { title: 'Show or hide a password', text: 'Use the eye control on a row to reveal or conceal that password. Keep it hidden when viewing your screen with others.', target: '[data-tutorial="vault-password-visibility"]' },
+                { title: 'Copy a password', text: 'Copy places the selected password on your clipboard. Clear the clipboard if you copied it on a shared device.', target: '[data-tutorial="vault-password-copy"]' },
+                { title: 'Edit a credential', text: 'Edit updates one saved entry. If the entry changed in another session, the app reloads it before saving.', target: '[data-tutorial="vault-edit-entry"]' },
+                { title: 'Delete a credential', text: 'Delete removes that entry after its confirmation step. Deleted credentials cannot be restored from this screen.', target: '[data-tutorial="vault-delete-entry"]' },
+                { title: 'Sign out', text: 'Sign out revokes vault sessions and returns you to the home page.', target: '[data-tutorial="vault-sign-out"]' },
+                { title: 'Sign out everywhere', text: 'Revoke all sessions to invalidate active vault sessions. You will need to unlock again.', target: '[data-tutorial="vault-sign-out-everywhere"]' },
+                { title: 'Rotate the vault key', text: 'Rotation re-encrypts existing entries, replaces all shares and revokes sessions. Read the warnings in Security and securely store the replacement local share.', target: '[data-tutorial="vault-rotate-key"]' },
+              ]}
+            />
+
             <button
+              data-tutorial="vault-sign-out"
               onClick={onLogout}
               aria-label="Sign out"
               style={{
@@ -361,6 +388,7 @@ export default function VaultPage({ username: propUser, vaultToken: propToken, o
               whileHover={{ scale: 1.03 }}
               whileTap={{ scale: 0.97 }}
               className="sv-btn sv-btn-primary"
+              data-tutorial="vault-add-credential"
               onClick={() => navigate('/registration-vault')}
               style={{ fontSize: '0.85rem', gap: 8, padding: '10px 20px' }}
             >

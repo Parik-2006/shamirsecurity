@@ -65,18 +65,20 @@ def test_frontend_uses_single_api_config():
 
 
 def test_logo_preserved():
-    """The original logos are kept untracked in the working copy; the web assets are derived
-    from them (LOGO.png: full logo; LOGO2.png / logo2.png: symbol). Wherever they exist they
-    must be byte-identical (absent in CI clones)."""
+    """The production-ready logo assets are tracked; optional originals stay untracked."""
     import hashlib
-    import pytest
     expected = {
         "LOGO.png": "197ffb534d6aa0f4485434a4ec2336062fd8ff65fdd38c701b95600a852fd937",  # pragma: allowlist secret (public file checksum)
         "logo2.png": "792bb3668f00b0f9a18160a27fdeb65aedbc77ca3dfa7172b9246877b8c6b8d9",  # pragma: allowlist secret (public file checksum)
     }
+    web_assets = (
+        "frontend/public/brand/logo-480.webp",
+        "frontend/public/brand/logo-960.webp",
+        "frontend/public/brand/emblem-128.webp",
+        "frontend/public/favicon.ico",
+    )
+    assert all(os.path.isfile(os.path.join(REPO, path)) for path in web_assets)
     present = [n for n in expected if os.path.exists(os.path.join(REPO, n))]
-    if not present:
-        pytest.skip("logo originals are untracked (not in clean clones)")
     for name in present:
         with open(os.path.join(REPO, name), "rb") as fh:
             assert hashlib.sha256(fh.read()).hexdigest() == expected[name], name

@@ -1,6 +1,7 @@
 import React from 'react';
 import { BrandMark } from '../components/Brand';
 import { motion } from 'framer-motion';
+import Tutorial from '../components/Tutorial';
 
 export default function About({ onClose }) {
   const handleClose = () => {
@@ -22,12 +23,21 @@ export default function About({ onClose }) {
         onClick={e => e.stopPropagation()}
       >
         <BrandMark size={52} style={{ margin: '0 auto 12px' }} />
+        <Tutorial
+          id="about-page"
+          title="About ShamirSecurity"
+          steps={[
+            { title: 'About the project', text: 'This page summarizes ShamirSecurity and its use of Shamir Secret Sharing.', target: '[data-tutorial="about-purpose"]' },
+            { title: 'Review the main steps', text: 'The short list describes vault creation, credential storage, share download and unlocking.', target: '[data-tutorial="about-steps"]' },
+            { title: 'Contact and close', text: 'Use the contact links for help, or close this panel to return to the page you were using.', target: '[data-tutorial="about-contact"]' },
+          ]}
+        />
         <motion.h2 initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.4 }} style={{ color: '#FFD66B', fontSize: 24, fontWeight: 800, marginBottom: 18, textShadow: '0 2px 24px #FFD66B55' }}>
           About Shamir Vault
         </motion.h2>
-        <div style={{ fontSize: 15, color: '#FFD66B', marginBottom: 18, lineHeight: 1.6 }}>
+        <div data-tutorial="about-purpose" style={{ fontSize: 15, color: '#FFD66B', marginBottom: 18, lineHeight: 1.6 }}>
           Secure multi-key secret management using Shamir Secret Sharing.<br />
-          <div style={{ margin: '18px 0', textAlign: 'left', color: '#FFD66B', fontSize: 14 }}>
+          <div data-tutorial="about-steps" style={{ margin: '18px 0', textAlign: 'left', color: '#FFD66B', fontSize: 14 }}>
             <b>How to use:</b>
             <ol style={{ margin: '12px 0 0 18px', padding: 0, textAlign: 'left', color: '#FFD66B' }}>
               <li>Create a new vault with your username and master password.</li>
@@ -37,7 +47,7 @@ export default function About({ onClose }) {
             </ol>
           </div>
           For help, feedback, or bug reports:<br />
-          <span style={{ display: 'block', marginTop: 12 }}>
+          <span data-tutorial="about-contact" style={{ display: 'block', marginTop: 12 }}>
             <span onClick={handleMail} style={{ cursor: 'pointer', textDecoration: 'underline', color: '#FFD66B', fontWeight: 600 }} tabIndex={0}>Contact via Gmail</span>
             {' | '}
             <a href="https://discord.gg/9RxnKJPV" target="_blank" rel="noopener noreferrer" style={{ cursor: 'pointer', textDecoration: 'underline', color: '#FFD66B', fontWeight: 600 }} tabIndex={0}>Join Discord</a>

@@ -160,6 +160,9 @@ class _RotateRpc:
         ids = [e["id"] for e in p["p_entries"]]
         if sorted(ids) != sorted(r["id"] for r in entries) or len(set(ids)) != len(ids):
             raise RuntimeError("SV_ENTRIES_CHANGED")
+        old_by_id = {e["id"]: e["old_encrypted_password"] for e in p["p_entries"]}
+        if any(r["encrypted_password"] != old_by_id[r["id"]] for r in entries):
+            raise RuntimeError("SV_ENTRIES_CHANGED")
         s2 = [r for r in rows if r["username"] == p["p_username"] and r.get("share_data") is not None]
         if len(s2) != 1:
             raise RuntimeError("SV_SHARE2_STATE")

@@ -80,8 +80,7 @@ REVOKE ALL ON FUNCTION public.sv_rate_limit_hit(TEXT, INTEGER, INTEGER) FROM PUB
 GRANT EXECUTE ON FUNCTION public.sv_rate_limit_hit(TEXT, INTEGER, INTEGER) TO service_role;
 
 -- Master-key rotation: ONE transaction. Refuses (raises, nothing changes) if the stored
--- key verifier is not the old key's, or if the set of vault entries changed since the
--- backend read them (e.g. a concurrent add_password).
+-- key verifier is not the old key's, or if a vault entry changed since the backend read it.
 CREATE OR REPLACE FUNCTION public.sv_rotate_vault(p_username TEXT, p_old_check TEXT, p_new_check TEXT,
                                                   p_new_share2 TEXT, p_entries JSONB)
 RETURNS INTEGER
@@ -108,7 +107,9 @@ BEGIN
   END IF;
   UPDATE public.shares s SET encrypted_password = e.value->>'encrypted_password'
     FROM jsonb_array_elements(p_entries) e
-   WHERE s.username = p_username AND s.encrypted_password IS NOT NULL AND s.id::text = e.value->>'id';
+   WHERE s.username = p_username AND s.encrypted_password IS NOT NULL
+     AND s.id::text = e.value->>'id'
+     AND s.encrypted_password = e.value->>'old_encrypted_password';
   GET DIAGNOSTICS n_upd = ROW_COUNT;
   IF n_upd <> n_in THEN
     RAISE EXCEPTION 'SV_ENTRIES_CHANGED';

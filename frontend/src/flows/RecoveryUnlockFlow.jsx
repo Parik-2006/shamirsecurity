@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import AuthLayout, { AuthPage } from '../components/AuthLayout';
+import Tutorial from '../components/Tutorial';
 import { motion, AnimatePresence } from 'framer-motion';
 import { TOTPInput } from '../pages/TOTPSetup';
 
@@ -217,12 +218,14 @@ export default function RecoveryUnlockFlow({ username: propUsername, onUnlock, o
   // STEP 3: open the vault with the session the backend already issued (TOTP was verified).
   const handleOpenVault = () => {
     if (!vaultToken) { setError('Session missing. Please start recovery again.'); return; }
+    window.dispatchEvent(new CustomEvent('sv:tutorial-finish', { detail: { id: 'recovery-flow' } }));
     onUnlock(vaultToken, recoveryUser, expiresIn);
   };
 
   return (
     <AuthPage>
       <AuthLayout heading="Recover your vault" lead={RECOVERY_COPY.lead} points={RECOVERY_COPY.points}>
+        <div className="sv-flow-tools">
         {/* Back — only on steps 0 and 1; a placeholder keeps the card in place afterwards */}
         {step <= 1 ? (
           <button
@@ -235,6 +238,24 @@ export default function RecoveryUnlockFlow({ username: propUsername, onUnlock, o
         ) : (
           <div className="sv-auth-back" aria-hidden="true" style={{ visibility: 'hidden' }}>&nbsp;</div>
         )}
+        <Tutorial
+          id="recovery-flow"
+          title={step === 0 ? 'Recovery · Google account' : step === 1 ? 'Recovery · code and password' : 'Recovery · new local share'}
+          autoStart={step === 0 && !new URLSearchParams(window.location.search).has('recovery_totp')}
+          steps={step === 0 ? [
+            { title: 'Enter the vault username', text: 'Use the username for the vault you are recovering. The tutorial does not read or save it.', target: '[data-tutorial="recovery-username"]' },
+            { title: 'Use its linked Google account', text: 'Continue to Google and choose the same account used to create the vault. Recovery retrieves that account’s Drive share; Google sign-in alone does not unlock the vault.', target: '[data-tutorial="recovery-google"]' },
+            { title: 'Recovery replaces the local file', text: 'A valid authenticator code is also required. Recovery recreates an encrypted local share; it does not revoke or replace compromised shares.' },
+          ] : step === 1 ? [
+            { title: 'Confirm the authenticator code', text: 'Enter the current six-digit code from the authenticator linked to this vault. It refreshes about every 30 seconds.', target: '[data-tutorial="recovery-code-guidance"]' },
+            { title: 'Choose a new file password', text: 'Choose and confirm a password of at least eight characters. This password protects the replacement local share file.', target: '[data-tutorial="recovery-password-guidance"]' },
+            { title: 'Reconstruct the vault', text: 'Submit the current code and the new file password to create a replacement local share. This does not rotate the master key or revoke old shares.', target: '[data-tutorial="recovery-submit"]' },
+          ] : [
+            { title: 'Download the replacement file', text: 'Download and securely store the new local_share.enc file. It is encrypted with the password you just chose.', target: '[data-tutorial="recovery-download"]' },
+            { title: 'Return to the vault', text: 'After saving the new local share, choose Open My Vault to continue with this recovered session.', target: '[data-tutorial="recovery-open-vault"]' },
+          ]}
+        />
+        </div>
 
         <div className="sv-card sv-auth-card" style={{ border: '1px solid rgba(90,210,190,0.15)' }}>
           <div className="sv-auth-card-accent" style={{ background: 'linear-gradient(90deg, transparent, rgba(90,210,190,0.55), transparent)' }} />
@@ -263,7 +284,7 @@ export default function RecoveryUnlockFlow({ username: propUsername, onUnlock, o
                 initial={{ opacity: 0, x: -12 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 12 }}
                 transition={{ duration: 0.25 }}
               >
-                <div style={{
+                <div data-tutorial="recovery-google-note" style={{
                   padding: '12px 14px', marginBottom: 16,
                   background: 'rgba(90,210,190,0.05)', border: '1px solid rgba(90,210,190,0.18)',
                   borderRadius: 10, fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.6,
@@ -276,6 +297,7 @@ export default function RecoveryUnlockFlow({ username: propUsername, onUnlock, o
                   <label className="sv-label" htmlFor="sv-recovery-user">Username</label>
                   <input
                     id="sv-recovery-user"
+                    data-tutorial="recovery-username"
                     className="sv-input"
                     type="text"
                     autoComplete="username"
@@ -288,6 +310,7 @@ export default function RecoveryUnlockFlow({ username: propUsername, onUnlock, o
                 </div>
 
                 <button
+                  data-tutorial="recovery-google"
                   onClick={handleInit}
                   disabled={loading || !inputUser.trim()}
                   style={{
@@ -332,7 +355,7 @@ export default function RecoveryUnlockFlow({ username: propUsername, onUnlock, o
                 </div>
 
                 <div style={{ textAlign: 'center', marginBottom: 12 }}>
-                  <p style={{ color: 'var(--text-secondary)', fontSize: 14, margin: '0 0 4px' }}>
+                  <p data-tutorial="recovery-code-guidance" style={{ color: 'var(--text-secondary)', fontSize: 14, margin: '0 0 4px' }}>
                     Enter your <span style={{ color: 'var(--gold)', fontWeight: 700 }}>Google Authenticator</span> code
                   </p>
                   <p style={{ color: 'var(--text-muted)', fontSize: 11, margin: 0 }}>
@@ -349,7 +372,7 @@ export default function RecoveryUnlockFlow({ username: propUsername, onUnlock, o
                   />
                 </div>
 
-                <p style={{ color: 'var(--text-secondary)', fontSize: 13, margin: '0 0 8px' }}>
+                <p data-tutorial="recovery-password-guidance" style={{ color: 'var(--text-secondary)', fontSize: 13, margin: '0 0 8px' }}>
                   Choose a password for your new <strong style={{ color: 'var(--gold)' }}>local_share.enc</strong>
                 </p>
                 <input
@@ -364,6 +387,7 @@ export default function RecoveryUnlockFlow({ username: propUsername, onUnlock, o
                 />
 
                 <button
+                  data-tutorial="recovery-submit"
                   onClick={handleTOTP}
                   disabled={loading || totpCode.replace(/\s/g, '').length < 6}
                   style={{
@@ -417,6 +441,7 @@ export default function RecoveryUnlockFlow({ username: propUsername, onUnlock, o
                 </p>
 
                 <button
+                  data-tutorial="recovery-download"
                   onClick={handleDownload}
                   style={{
                     width: '100%', padding: '14px 20px', marginBottom: 12,
@@ -439,6 +464,7 @@ export default function RecoveryUnlockFlow({ username: propUsername, onUnlock, o
                 <AnimatePresence>
                   {downloaded && (
                     <motion.button
+                      data-tutorial="recovery-open-vault"
                       key="next"
                       initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
                       onClick={handleOpenVault}

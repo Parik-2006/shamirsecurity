@@ -1671,7 +1671,11 @@ def rotate_vault_key(username, old_golden, payload, credentials):
             plain = f_old.decrypt(r["encrypted_password"].encode())
         except Exception:
             raise RotationConflict("An entry cannot be decrypted with the current key.", 409, "ROTATION_CONFLICT")
-        entries.append({"id": r["id"], "encrypted_password": f_new.encrypt(plain).decode()})
+        entries.append({
+            "id": r["id"],
+            "old_encrypted_password": r["encrypted_password"],
+            "encrypted_password": f_new.encrypt(plain).decode(),
+        })
 
     drive_upload_share1(drive_service(credentials), username, payload["s1"])   # 1. Drive first
     try:                                                                         # 2. one DB transaction

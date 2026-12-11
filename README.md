@@ -73,6 +73,14 @@ To recover the secret, the engine utilizes the **Lagrange Basis Polynomial**.
 See [`docs/SECURITY.md`](docs/SECURITY.md) for the security model, [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md)
 for deployment and rollback, and [`docs/CONTAINMENT.md`](docs/CONTAINMENT.md) for the database containment runbook.
 
+### Guided help
+
+First visits to the app's main flows show a short contextual guide. Use **Help** to replay a guide;
+keyboard users can move with the arrow keys and dismiss it with Escape. Guides only store a page ID
+and a completed/skipped preference in browser storage. They do not read form values, submit forms,
+or perform account, vault, recovery, or security actions. See [`docs/TUTORIALS.md`](docs/TUTORIALS.md)
+for the covered pages and accessibility behavior.
+
 ### Local development
 
 ```bash
@@ -103,10 +111,13 @@ Developed as part of the **Main Experiential Learning (EL)** curriculum at **R V
 
 ---
 
-## 🚀 Live Demo & Deployment
+## 🚀 Release & Deployment
 
-The app is moving from Render to Vercel (frontend + Python functions). The production URL
-will be published here after the cutover in [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md).
+The release candidate is maintained on `security/vercel-migration`. The existing production URL
+is [`https://shamirsecurity.vercel.app`](https://shamirsecurity.vercel.app); it will only be
+promoted after the manual Supabase migration and production configuration checks in
+[`docs/RELEASE.md`](docs/RELEASE.md), followed by explicit release approval. The vulnerable
+legacy backend is not a rollback target.
 
 ---
 

@@ -3,6 +3,7 @@ import { useNavigate, useLocation, Link } from 'react-router-dom';
 import { CONTACT_EMAIL } from './pages/legal/LegalLayout';
 import { BrandMark } from './components/Brand';
 import AuthLayout from './components/AuthLayout';
+import Tutorial from './components/Tutorial';
 import VaultPage from './VaultPage';
 import RegistrationVaultPage from './RegistrationVaultPage';
 import Documentation from './pages/documentation';
@@ -513,6 +514,7 @@ function TopNav({ onNavigate }) {
             const target = label.toLowerCase().replace(' ', '-');
             onNavigate && onNavigate(target);
           }}
+          data-tutorial={`home-nav-${label.toLowerCase().replace(' ', '-')}`}
           style={{
             background: 'rgba(13,15,18,0.82)',
             border: '1px solid rgba(255,215,80,0.18)',
@@ -755,6 +757,23 @@ function App() {
           <CryptoTags />
           <ScanLines />
           <TopNav onNavigate={handleNavigate} />
+          <Tutorial
+            id="homepage"
+            title="ShamirSecurity overview"
+            steps={[
+              { title: 'A vault protected by shares', text: 'ShamirSecurity splits the vault key into three shares. Any two can rebuild it; no single share is enough.', target: '[data-tutorial="auth-explanation"]' },
+              { title: 'Choose a username', text: 'Use 3–64 characters. Start with a letter or number; the remaining characters may include letters, numbers, dot, underscore, at sign or hyphen.', target: '[data-tutorial="home-username"]' },
+              { title: 'Set a master password', text: 'Use 8–1024 characters. It encrypts the local share file and is required with that file during normal unlock.', target: '[data-tutorial="home-master-password"]' },
+              { title: 'Create a vault', text: 'Vault creation uses Google sign-in and stores one share in your Drive. Nothing is submitted until you choose this button.', target: '[data-tutorial="home-create-vault"]' },
+              { title: 'Why Google Drive access is requested', text: 'Google confirms the linked account, and Drive permission lets ShamirSecurity create and retrieve its own vault share file. The app needs that share for recovery.', target: '[data-tutorial="home-create-vault"]' },
+              { title: 'Unlock an existing vault', text: 'Select this to verify your encrypted local share and then enter your current authenticator code.', target: '[data-tutorial="home-unlock-vault"]' },
+              { title: 'Recover a missing local share', text: 'Recovery uses the linked Google account and a valid authenticator code to issue a replacement local share.', target: '[data-tutorial="home-recovery"]' },
+              { title: 'Read the documentation', text: 'Find a plain-language overview of how the shares, storage and unlock steps work.', target: '[data-tutorial="home-nav-documentation"]' },
+              { title: 'Review verification details', text: 'Open the verification page for technical security and implementation information.', target: '[data-tutorial="home-nav-verification"]' },
+              { title: 'Set up MFA', text: 'Authenticator setup verifies your vault identity before it links an authenticator app.', target: '[data-tutorial="home-nav-setup-mfa"]' },
+              { title: 'About ShamirSecurity', text: 'Learn about the project and use the legal links in the footer to review the Privacy Policy and Terms.', target: '[data-tutorial="home-nav-about"]' },
+            ]}
+          />
 
           <main className="sv-login-main">
             <AuthLayout priority heading="ShamirSecurity · Shamir Vault" lead={HOME_LEAD} points={HOME_POINTS}>
@@ -770,6 +789,7 @@ function App() {
                 whileHover={{ scale: 1.05, color: '#5ad2be' }}
                 onClick={() => setPage('recovery-unlock')}
                 className="sv-login-recovery"
+                data-tutorial="home-recovery"
                 style={{
                   background: 'none', border: 'none',
                   color: 'rgba(90,210,190,0.6)', cursor: 'pointer',
@@ -801,6 +821,8 @@ function App() {
       {page === 'normal-unlock' && (
         <motion.div key="normal-unlock" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.3 }}>
           <NormalUnlockFlow
+            initialStep={mfaStartAtVerify ? 1 : 0}
+            initialSessionToken={pendingSessionToken || ''}
             username={username} password={password}
             onUnlock={handleUnlockWithShare}
             onBack={() => setPage('login')}
@@ -880,10 +902,16 @@ function App() {
           <TOTPSetup
             onBack={() => {
               setStepupId(null);
-              setPendingSessionToken(null);
-              setMfaStartAtVerify(false);
-              setPage('login');
+              if (pendingSessionToken) {
+                setMfaStartAtVerify(true);
+                setPage('normal-unlock');
+              } else {
+                setPendingSessionToken(null);
+                setMfaStartAtVerify(false);
+                setPage('login');
+              }
             }}
+            backLabel={pendingSessionToken ? 'Back to Unlock' : 'Back to Login'}
             sessionToken={pendingSessionToken}
             stepupId={stepupId}
             initialStep={mfaStartAtVerify ? 'verify' : null}

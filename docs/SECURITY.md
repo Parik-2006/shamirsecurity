@@ -93,12 +93,10 @@ the suite until it's added to the table.
 - An update re-encrypts with the session's key only if the stored ciphertext still equals
   what was read. After a key rotation (or an edit in another tab) it writes nothing and
   returns `ENTRY_CHANGED`, so old-key ciphertext can never be stored.
-- A delete during a rotation makes `sv_rotate_vault` refuse (`SV_ENTRIES_CHANGED`);
-  the old key keeps working and the user simply retries.
-- Residual: an *edit* committed in the second between rotation reading the entries and
-  its transaction can be overwritten by rotation with the pre-edit value (the entry
-  stays readable; the edit has to be redone). It needs the owner to edit in another tab
-  while rotating.
+- An add, edit or delete during a rotation makes `sv_rotate_vault` refuse
+  (`SV_ENTRIES_CHANGED`); it compares each stored ciphertext with the snapshot used to
+  prepare the new ciphertexts. The old key keeps working, the edit is preserved, and the
+  user can retry rotation after the vault reloads.
 
 ## Recovery vs revocation
 

@@ -46,11 +46,12 @@ backend/credentials.json
 .env.*
 !.env.example
 !frontend/.env.example
-!frontend/.env.production
 !backend/.env.example
 .vercel/
 backend/.venv/
 .pytest_cache/
+.vitest/
+release-artifacts/
 
 # ======================
 # Never commit database exports, backups or audit output (they contain keys)
