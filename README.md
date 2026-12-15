@@ -1,7 +1,3 @@
-Here is your fully integrated, professional **README.md**. I have merged your technical deep-dive, the real-world scenarios, the specific RVCE mentor credits, and the full team list into one high-impact document.
-
----
-
 # 🛡️ ShamirSecurity: Multi-Part Cryptographic Sharding
 
 > **A High-Entropy Threshold Cryptography Engine.** > *Main Experiential Learning (EL) | 3rd Semester | RV College of Engineering*
@@ -113,11 +109,20 @@ Developed as part of the **Main Experiential Learning (EL)** curriculum at **R V
 
 ## 🚀 Release & Deployment
 
-The release candidate is maintained on `security/vercel-migration`. The existing production URL
-is [`https://shamirsecurity.vercel.app`](https://shamirsecurity.vercel.app); it will only be
-promoted after the manual Supabase migration and production configuration checks in
-[`docs/RELEASE.md`](docs/RELEASE.md), followed by explicit release approval. The vulnerable
-legacy backend is not a rollback target.
+**Status: release candidate, not yet live.** The patched application (React SPA + Flask on one
+Vercel project) has passed CI and runs on a protected staging preview. `main` already contains
+it, but the public URL [`https://shamirsecurity.vercel.app`](https://shamirsecurity.vercel.app)
+still serves the previous application until the production configuration, backup verification
+and release approval in [`docs/RELEASE.md`](docs/RELEASE.md) are complete. The old Render backend
+is suspended and is never a rollback target.
+
+| Document | Contents |
+|---|---|
+| [`docs/RELEASE.md`](docs/RELEASE.md) | Current status, release gate, production checklists, deployment, smoke test, fix-forward, Render retirement |
+| [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) | Architecture on Vercel, environment variables, staging isolation |
+| [`docs/SECURITY.md`](docs/SECURITY.md) | Security model and remediation record |
+| [`docs/CONTAINMENT.md`](docs/CONTAINMENT.md) | Database exposure containment and affected-user guidance |
+| [`docs/TESTING.md`](docs/TESTING.md) | What the automated tests cover, real vs. mocked, and what still needs a browser |
 
 ---
 
@@ -128,5 +133,5 @@ Educational Research Purpose - RVCE CSE/ISE 2026.
 ### 🤝 Contributing
 
 This project is open for viewing. **Direct changes are restricted.**
-Found a bug? Please [Open a New Issue](https://www.google.com/search?q=https://github.com/Parik-2006/shamirsecurity/issues).
+Found a bug? Please [Open a New Issue](https://github.com/Parik-2006/shamirsecurity/issues).
 

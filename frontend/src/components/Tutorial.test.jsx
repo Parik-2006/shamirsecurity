@@ -125,7 +125,7 @@ describe('Tutorial', () => {
   });
 
   it('stores only the tutorial outcome and never copies a field value into the overlay or storage', async () => {
-    const secretValue = 'test-only-sensitive-value';
+    const secretValue = 'test-only-sensitive-value';  // pragma: allowlist secret
     render(
       <>
         <input type="password" aria-label="Master password" value={secretValue} readOnly />

@@ -6,6 +6,14 @@ is private, and Render is suspended (it only ever had the anon key). The detaile
 record is kept privately by the owner, outside this public repository. Every vault that
 existed before containment must be treated as compromised (see Step 3).
 
+**Update (2026-12-15):** `001_additive.sql` has also been applied to production (manually);
+its post-migration verification and the first encrypted backup are pending
+([RELEASE.md](RELEASE.md) §A.1). The patched application is not live yet, so production
+is still offline for users. Containment does **not** make previously exposed secrets safe:
+Step 3 (per-user key rotation, TOTP re-enrolment, changing stored passwords at the services)
+still applies to every pre-containment vault, and `003` waits for it. Step 4 (legacy JWT key
+rotation) is still open.
+
 **Ground rule:** the legacy Render code is **never** given the service-role / secret
 key. Its unauthenticated endpoints (`/api/login`, `/api/register/complete`,
 `/api/totp/verify`, …) would become a privileged path to every vault. Containment

@@ -4,8 +4,13 @@ Target: **one Vercel Hobby project** serving the Vite SPA from the CDN and the F
 app as a Python Function at `/api/*` (same origin). Existing Supabase project and
 existing Google OAuth client. Render gets retired after a verified cutover.
 
-Everything below that changes a live system is an **approval gate**. Nothing here has
-been executed.
+Everything below that changes a live system is an **approval gate**.
+
+**Status (2026-12-15):** staging isolation (§4a) and the protected preview (§4) are in place and
+working. In production, containment (`002`/`002b`) and `001` have been applied; Render is suspended.
+The production environment variables, OAuth changes and the production deployment are **not done
+yet**: the public domain still serves the previous application. The current, ordered checklist is
+[RELEASE.md](RELEASE.md); §5 below is the summary.
 
 ## 0. Free-tier fit
 
@@ -127,8 +132,8 @@ uses the **staging** project (§4a), never production.
 
 The ordered, step-by-step version for this release is [RELEASE.md](RELEASE.md).
 
-- [ ] Containment done and verified (000 Query A clean). Render **suspended**, auto-deploy off.
-- [ ] `001` applied to production *(approval)*. Re-run Query A: `vault_accounts`, `sv_rate_limits`,
+- [x] Containment done and verified (000 Query A clean). Render **suspended**, auto-deploy off.
+- [x] `001` applied to production *(executed manually; verification pending: RELEASE.md §A.1)*. Re-run Query A: `vault_accounts`, `sv_rate_limits`,
       new columns present; `anon_executable_functions` lists no `sv_` function. (Supabase's own
       `rls_auto_enable` may appear: it `RETURNS event_trigger`, so Postgres refuses to call it directly
       and it can't be invoked through the API. It's harmless.)
@@ -137,7 +142,8 @@ The ordered, step-by-step version for this release is [RELEASE.md](RELEASE.md).
 - [ ] Production env vars set (§2, production values; never the staging ones).
 - [ ] Remove the legacy Production vars from the original project **before** promoting:
       `GOOGLE_REDIRECT_URI` (if set, the app uses it instead of `<FRONTEND_URL>/api/google/callback`,
-      so a stale Render value would break sign-in), `VITE_API_URL` (would point the browser at Render),
+      so a stale Render value would break sign-in), `GOOGLE_RECOVERY_REDIRECT_URI` (same, for recovery),
+      `VITE_API_URL` (would point the browser at Render),
       and the unused `SUPABASE_KEY`, `FLASK_SECRET_KEY`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`,
       `GOOGLE_CREDENTIALS_B64`. Every var must target one environment only (no shared Preview/Production).
 - [ ] Production redirect URIs added to the **existing** OAuth client.
@@ -146,8 +152,10 @@ The ordered, step-by-step version for this release is [RELEASE.md](RELEASE.md).
       authorized domain `shamirsecurity.vercel.app`, support/developer email set. All requested scopes
       (`openid`, `userinfo.email`, `userinfo.profile`, `drive.file`) are non-sensitive, so only brand
       verification applies. Consider dropping the unused `userinfo.email`/`userinfo.profile` first.
-- [ ] Merge `security/vercel-migration` → `main` *(approval)*, then **promote** the tested
-      deployment *(approval)*. Smoke test: `/api/health`, then a throwaway register + unlock.
+- [x] `main` fast-forwarded to the release commit `928464c` (2026-12-11). The public domain did
+      **not** change; find out why before any further push to `main` (RELEASE.md §A.0).
+- [ ] A **new** production build made after the production variables are set, verified, then
+      **promoted** *(approval)*. Never promote a build made with the old variables. Smoke test: RELEASE.md §D.
 - [ ] Update every public link (README, GitHub "website", anything shared) to the Vercel URL.
 - [ ] Monitor Vercel runtime logs for 48 h (5xx, `redirect_uri_mismatch`, 429/503 spikes).
 

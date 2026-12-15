@@ -1,146 +1,255 @@
-# Production release runbook: `security/vercel-migration` → `main`
+# Production release runbook
 
-Status: **prepared, waiting for approval.** Nothing below has been run against production.
-Background and reasons are in [DEPLOYMENT.md](DEPLOYMENT.md) §5–§7 and [SECURITY.md](SECURITY.md).
+The single ordered runbook for taking the patched application live on
+`https://shamirsecurity.vercel.app`. Background: [DEPLOYMENT.md](DEPLOYMENT.md),
+[SECURITY.md](SECURITY.md), [CONTAINMENT.md](CONTAINMENT.md), test evidence: [TESTING.md](TESTING.md).
 
-- Project: the original Vercel project `shamirsecurity` (Hobby, ₹0). Domain: `shamirsecurity.vercel.app`, which stays.
-- Live today: the old vulnerable `main` (deployment `i5fe9jwf1`, commit `003188a`). **It is never a rollback target.**
-- `main` fast-forwards to the branch (no merge commit, no conflicts).
+## 0. Current status (2026-12-15)
 
-## A. Before the merge (owner actions, in this order)
+**The new application is NOT live in production.** Everything that can be done without the
+owner's credentials is done; the remaining steps are owner actions behind approval gates.
 
-0. **Precondition: containment is already in place** (DEPLOYMENT §5, CONTAINMENT.md): `002_rls_lockdown.sql`
-   and `002b_storage_lockdown.sql` applied to production, and Render suspended with auto-deploy off.
-   If any of these is not done, stop here: it comes first.
-1. **Supabase (production): run `db/migrations/001_additive.sql`** in the SQL editor. It only adds
-   tables, columns and functions; no data is changed or deleted. Then re-run
-   `000_readonly_exposure_check.sql` (Query A) and check that `vault_accounts`, `sv_rate_limits`
-   and the new columns exist, that `anon_executable_functions` lists no `sv_` function, **and**
-   that the RLS lockdown still holds (RLS enabled, no anon/authenticated grants on the app tables).
-   Do **not** run `003_legacy_secret_cleanup.sql`: that needs its own approval later.
-2. **Generate production secrets in your own terminal** and save copies in your password manager:
-   ```
-   python -c "import secrets;print(secrets.token_urlsafe(48))"                                   # JWT_SECRET
-   python -c "from cryptography.fernet import Fernet;print(Fernet.generate_key().decode())"      # DATA_ENCRYPTION_KEY
-   ```
-   `DATA_ENCRYPTION_KEY` must never change afterwards without a re-encryption plan.
-3. **Recommended:** create a new Supabase **secret** key (`sb_secret_…`) for production
-   (Settings → API keys) instead of the legacy `service_role` JWT.
-4. **Vercel → Settings → Environment Variables, Production only** (each marked Sensitive):
+| Item | Status | Evidence |
+|---|---|---|
+| Containment: `002_rls_lockdown.sql`, `002b_storage_lockdown.sql` on production | Done (2026-12-10) | CONTAINMENT.md |
+| Render services | Suspended, auto-deploy off | CONTAINMENT.md |
+| `001_additive.sql` on production | **Executed manually; post-migration verification pending** | Verified by the backup tool (§A.1) |
+| Production backup + restore test | **Pending** (owner runs the local backup tool) | §A.1 |
+| `003_legacy_secret_cleanup.sql` | **Not run.** Needs affected-user remediation, a verified backup and separate approval | §F |
+| `main` / `security/vercel-migration` | `main` was fast-forwarded to the release (`928464c`) on 2026-12-11; later documentation-only commits are on `security/vercel-migration` only (§B) | `git log` |
+| GitHub CI on the release commit | Green (runs #9 and #10 on `928464c`) | GitHub Actions |
+| Public domain | Still serves the **previous** application (`/api/health` → 404). The push of `main` did **not** change it | HTTP check 2026-12-15 |
+| Previews (incl. `git-main` alias) | Protected (redirect to Vercel login) | HTTP check 2026-12-15 |
+| Production env vars, OAuth consent screen, Ignored Build Step | **Pending** owner dashboard work (§A.2–A.7) | |
+| Browser acceptance tests on staging | Partly done; remaining list in §E | TESTING.md |
 
-   | Set | Value |
-   |---|---|
-   | `SUPABASE_URL` | `https://<prod-ref>.supabase.co` (no `/rest/v1/`) |
-   | `SUPABASE_SERVICE_ROLE_KEY` | the new `sb_secret_…` key (or the existing service-role key) |
-   | `JWT_SECRET`, `DATA_ENCRYPTION_KEY` | from step 2 |
-   | `GOOGLE_CREDENTIALS_JSON` | the **existing production** OAuth client JSON (already set) |
-   | `FRONTEND_URL` | `https://shamirsecurity.vercel.app` |
+**Unknown that must be resolved first (§A.0):** why the `main` push of 2026-12-11 did not replace
+production. Until the dashboard shows the answer, nothing more is pushed to `main`, because a push
+could build production with the old Production variables.
 
-   **Delete** these Production vars: `GOOGLE_REDIRECT_URI`, `VITE_API_URL`, `SUPABASE_KEY`,
-   `FLASK_SECRET_KEY`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_CREDENTIALS_B64`.
-   (A stale `GOOGLE_REDIRECT_URI` or `VITE_API_URL` would send sign-in or the browser to Render.)
-   Leave the 6 Preview vars as they are.
-5. **Google Cloud project `shamirproject-485013` → the existing production OAuth client →
-   Authorized redirect URIs**: add
-   `https://shamirsecurity.vercel.app/api/google/callback` and
-   `https://shamirsecurity.vercel.app/api/recovery/callback`. Keep the Render URIs until §D.
-6. **OAuth consent screen (same project)**: App name *ShamirSecurity*, homepage
-   `https://shamirsecurity.vercel.app/`, privacy `…/privacy`, terms `…/terms`, authorized
-   domain `shamirsecurity.vercel.app`, support and developer email. **Do not upload the logo**:
-   it shows the Google Drive mark, which Google's branding rules do not allow, and with no logo
-   no logo review is needed. Scopes (`openid`, `userinfo.email`, `userinfo.profile`, `drive.file`) are
-   all non-sensitive, so *Publish app → In production* needs no security assessment. Without
-   publishing, only listed test users can sign in and refresh tokens expire after 7 days.
-   Brand verification (Google showing the app name) also requires proving you own the
-   homepage domain: in [Google Search Console](https://search.google.com/search-console) add a
-   *URL-prefix* property `https://shamirsecurity.vercel.app/` and choose **HTML file**. Send me
-   the file (its name and one-line content are not secret). I add it to `frontend/public/`
-   so it ships with the release, and you click *Verify* once production is live.
-7. **Vercel → Settings → Git → Ignored Build Step**: replace the command with
-   ```
-   if [ "$VERCEL_GIT_COMMIT_REF" = "main" ] || [ "$VERCEL_GIT_COMMIT_REF" = "security/vercel-migration" ]; then [ -f api/index.py ] && exit 1 || exit 0; else exit 0; fi
-   ```
-   (`exit 1` = build). Only `main` and the migration branch build, and only commits that contain
-   the patched backend (`api/index.py`), so the old vulnerable code can never be rebuilt from Git.
-   `parik`, `uiux`, `parik3` and every other branch stay blocked. Do not use *Redeploy* on any
-   deployment older than this release.
-8. Confirm **Deployment Protection** stays *Standard Protection* (previews need Vercel login;
-   the production domain is public). Nothing to change.
+## A. Before deployment (owner, in this order)
 
-## B. The merge (Claude, after your explicit approval)
+### A.0 Read the Vercel project state (dashboard, read-only)
 
-1. Final check on the exact commit: backend `pytest`, frontend `npm test`, `npm run lint`,
-   `npm run build`, dependency and secret scans, the eight requested responsive viewports,
-   a fresh-clone run, GitHub CI green, and a healthy protected Vercel preview.
-2. `git push origin security/vercel-migration:main` (fast-forward only). Vercel builds `main`
-   as Production and assigns `shamirsecurity.vercel.app` when the build is ready.
-3. Verify live:
-   - `GET /api/health` → `{"status":"ok","config_ok":true}`;
-   - `/`, `/privacy`, `/terms` load **without** a Vercel login;
-   - security headers present; retired routes → 410; anonymous vault calls → 401;
-   - a preview URL still asks for a Vercel login;
-   - the Google sign-in URL uses the production client ID and `https://shamirsecurity.vercel.app/api/google/callback`.
-4. Owner smoke test with **one throwaway account** (Claude needs your OK to create it in
-   production): register → download share → unlock + TOTP → add/edit/delete an entry → sign out.
-   Then one existing (legacy) account: unlock with its old `local_share.enc`, then enrol TOTP.
-5. Watch Vercel runtime logs for 48 h: 5xx, `redirect_uri_mismatch`, 429/503 spikes.
-6. **After the release is live** (owner, free): GitHub → Settings → Branches → protect `main`:
-   require a pull request and the status checks `backend` and `frontend` (workflow `ci`).
-   From then on an untested commit cannot reach `main`, and so cannot reach production.
-   (Do this *after* step 2: protection would refuse the direct fast-forward push.)
+Project `shamirsecurity`, scope `parikshith-b-bilchodes-projects`:
 
-## C. Rollback (never to Render, never to `i5fe9jwf1`)
+1. **Deployments**, filter Branch = `main`: is there a deployment of `928464c`? Its *Environment*
+   (Production / Preview) and status (Ready / Error / Canceled = ignored build step)?
+2. **Settings → Environments → Production**: *Branch Tracking* branch name, and whether
+   *Auto-assign Custom Production Domains* is on.
+3. **Settings → Git**: *Ignored Build Step* (current command) and whether the Git repository is connected.
+4. **Settings → Deployment Protection**: *Standard Protection* (previews protected, production domain public).
 
-| Situation | What to do |
+Report the four answers (no values of any variable). They decide whether §C uses a Git push or a
+redeploy, and whether a production deployment of `928464c` built with the **old** variables already
+exists. **Such a deployment must never be promoted** (its functions carry the old environment).
+
+### A.1 Production backup and migration-001 verification
+
+Local tool (Git-ignored, never committed): `backups\tools\backup-post-001.ps1`. Needs Docker
+Desktop. Run in your own PowerShell window:
+
+```
+powershell -ExecutionPolicy Bypass -File "P:\New folder\shamirsecurity\backups\tools\backup-post-001.ps1"
+```
+
+It prompts (hidden) for the production Session-pooler connection string, the production
+service-role / `sb_secret_` key and a new backup passphrase (16+ characters, saved in your password
+manager first). It refuses the staging project, works read-only against production, and writes to
+`P:\New folder\shamirsecurity-backups\post-migration-001\<UTC>\` (outside the repository):
+
+- `shamirsecurity-PRODUCTION-post-migration-001-<UTC>.bundle.enc`: AES-256-GCM, scrypt passphrase
+- `manifest.json`: label, hashes, checks, counts, restore result; no secrets, no rows
+
+Checks it performs (all read-only):
+
+| Check | Expected |
 |---|---|
-| Release build fails | Nothing changes: the domain keeps serving the current deployment. Fix on the branch and push again. |
-| Release is live but broken (first release) | No earlier *patched* production deployment exists. **Vercel → Settings → Pause project** (fails closed: the site shows an error, data is safe). Fix forward on the branch, check on the preview, then push to `main` again. |
-| A later release breaks | Vercel → Deployments → the previous **patched** production deployment → *Instant Rollback*. |
-| 001 migration problem | `001_additive_rollback.sql`, only while no patched backend is serving. |
+| Migration 001 columns, `vault_accounts`, `sv_rate_limits`, `sv_rate_limit_hit`, `sv_rotate_vault` | present; `code_verifier` default dropped |
+| RLS on every public table; no anon/authenticated table grants; no anon/authenticated/public policies in `public`/`storage`; no public bucket | PASS |
+| `sv_` functions: not executable by anon/authenticated, executable by `service_role` | PASS |
+| `service_role` can read every app table | PASS |
+| Rows already encrypted with a `DATA_ENCRYPTION_KEY` | 0 (otherwise the existing key must be reused, see A.3) |
+| Counts: vault users 6, entries 9, pending 13, recovery 5, TOTP 4, Storage objects 1 | match |
+| Restore into an isolated (`--network none`) PostgreSQL: every table count + md5 + RLS, every Storage file sha256 | match |
 
-After the release has been stable for a few days, delete the pre-release production
-deployments (`i5fe9jwf1` and older) so nobody can promote or redeploy them by mistake. *(Approval.)*
+This backup is **post-migration-001**. No pre-migration backup exists; do not describe it as one.
+A count mismatch is investigated read-only; nothing is deleted or changed.
 
-## D. Render removal (after 7 stable days, separate approval)
+Equivalent manual cross-check in the SQL editor (read-only): `db/migrations/000_readonly_exposure_check.sql`
+Query A (catalog only) and Query B (counts only).
+
+### A.2 Supabase server key (recommended)
+
+Production → *Settings → API keys* → create a **secret** key (`sb_secret_…`) for Vercel production.
+It is independent of the legacy JWT keys, so a later legacy-key rotation (CONTAINMENT Step 4) does
+not break production.
+
+### A.3 Generate production secrets (your own terminal, never in chat or logs)
+
+Only if A.1 reported **0** rows encrypted with a data key. Otherwise stop: the existing
+`DATA_ENCRYPTION_KEY` must be found and reused.
+
+Each command copies the value straight to the clipboard, so it is never shown:
+
+```
+backend\.venv\Scripts\python.exe -c "import secrets,subprocess;subprocess.run('clip',input=secrets.token_urlsafe(48).encode())"
+backend\.venv\Scripts\python.exe -c "import subprocess;from cryptography.fernet import Fernet;subprocess.run('clip',input=Fernet.generate_key())"
+```
+
+After each one: paste into a new password-manager entry (`ShamirSecurity PROD JWT_SECRET` /
+`… DATA_ENCRYPTION_KEY`), then paste into Vercel (A.4), then clear the clipboard. Values must
+differ from the staging ones. `DATA_ENCRYPTION_KEY` must never change later without a re-encryption plan.
+
+### A.4 Vercel Production environment variables
+
+*Settings → Environment Variables*. Each variable targets **Production only**, type **Sensitive**.
+
+| Variable | Value | Check |
+|---|---|---|
+| `SUPABASE_URL` | `https://tacsrdvzgcsucparujcr.supabase.co` | production ref; no `/rest/v1/`, no trailing path |
+| `SUPABASE_SERVICE_ROLE_KEY` | the `sb_secret_…` key from A.2 (or the production service-role JWT) | the app refuses anon/publishable keys at startup |
+| `GOOGLE_CREDENTIALS_JSON` | the **existing production** OAuth client JSON (project `shamirproject-485013`) | top-level key `web`; its `client_id` is the original production client |
+| `JWT_SECRET` | from A.3 | ≥ 32 characters |
+| `DATA_ENCRYPTION_KEY` | from A.3 | Fernet key |
+| `FRONTEND_URL` | `https://shamirsecurity.vercel.app` | no trailing slash |
+
+**Delete from Production** (the code does not use them, and the two `…REDIRECT_URI` ones would
+override the callback with a stale Render URL): `GOOGLE_REDIRECT_URI`, `GOOGLE_RECOVERY_REDIRECT_URI`
+(if present), `VITE_API_URL`, `SUPABASE_KEY`, `FLASK_SECRET_KEY`, `GOOGLE_CLIENT_ID`,
+`GOOGLE_CLIENT_SECRET`, `GOOGLE_CREDENTIALS_B64`.
+
+**Do not touch** the Preview variables (staging project `wwtkjipyemlxiiuytglf`, staging OAuth client).
+No variable may be shared between Preview and Production.
+
+Optional, normally unset: `BACKEND_URL` (defaults to `FRONTEND_URL`, same origin), `ALLOWED_ORIGINS`, `LOG_LEVEL`.
+
+### A.5 Google OAuth (project `shamirproject-485013`, original production client)
+
+- [ ] *APIs & Services → Library*: **Google Drive API** enabled.
+- [ ] *Credentials* → the original client, type **Web application**. **Authorized redirect URIs** add:
+      `https://shamirsecurity.vercel.app/api/google/callback` and
+      `https://shamirsecurity.vercel.app/api/recovery/callback`. Keep the Render URIs until §G.
+- [ ] *Google Auth Platform → Branding*: app name **ShamirSecurity**; homepage
+      `https://shamirsecurity.vercel.app/`; privacy `https://shamirsecurity.vercel.app/privacy`;
+      terms `https://shamirsecurity.vercel.app/terms`; authorized domain `shamirsecurity.vercel.app`;
+      support and developer email. **No logo** (it contains the Google Drive mark; no logo = no logo review).
+- [ ] *Audience*: **External**. *Publish app → In production* (in Testing only listed users can sign in and refresh tokens expire after 7 days).
+- [ ] *Data access* scopes exactly: `openid`, `.../auth/userinfo.email`, `.../auth/userinfo.profile`,
+      `.../auth/drive.file`. All non-sensitive, so no security assessment.
+- [ ] Brand verification (Google showing the app name) needs domain ownership: Google Search
+      Console → *URL-prefix* property `https://shamirsecurity.vercel.app/` → **HTML file**. Send the
+      file name and its one-line content (not secret); it is added to `frontend/public/`, ships with the
+      release, and you click *Verify* once production is live. Limitation: on a free `vercel.app`
+      subdomain this is the only available method (no DNS access); no domain is bought.
+- Do not modify the staging Google Cloud project or any NexusFlow credentials.
+
+### A.6 Vercel *Settings → Git → Ignored Build Step*
+
+```
+if [ "$VERCEL_GIT_COMMIT_REF" = "main" ] || [ "$VERCEL_GIT_COMMIT_REF" = "security/vercel-migration" ]; then [ -f api/index.py ] && exit 1 || exit 0; else exit 0; fi
+```
+
+`exit 1` = build. Only the two release branches build, and only commits that contain the patched
+backend (`api/index.py`), so the old vulnerable code cannot be rebuilt from Git. Never use
+*Redeploy* on a deployment older than this release.
+
+### A.7 Deployment Protection
+
+Stays *Standard Protection*: previews need a Vercel login, the production domain is public.
+
+## B. Release gate (GO / NO-GO)
+
+Every row must be PASS, with evidence, before the owner's explicit approval.
+
+| Gate | Evidence |
+|---|---|
+| Backup + isolated restore PASS | `manifest.json` `result: PASS` |
+| Migration 001 + RLS/permission checks PASS; counts match | same manifest |
+| A.0 answered; no production deployment built with old variables will be promoted | dashboard |
+| Production variables set exactly as A.4; legacy ones deleted; Preview untouched | dashboard list (names only) |
+| OAuth A.5 done (redirect URIs, branding, published) | console |
+| Ignored Build Step A.6 set | dashboard |
+| Staging browser tests §E done | owner confirmation |
+| Backend + frontend regression green on the exact commit; GitHub CI green | TESTING.md, Actions |
+| `main` and `security/vercel-migration` point to the same approved commit | `git rev-parse` |
+
+Branch policy until the gate passes: documentation-only commits go to `security/vercel-migration`
+only. At the gate, `main` is fast-forwarded to the approved commit (no merge commit, no force push).
+
+## C. Production deployment (after approval)
+
+1. Fast-forward `main` to the approved commit: `git push origin security/vercel-migration:main`.
+2. Produce a **new** production build that uses the new Production variables, without the domain:
+   - Preferred: *Settings → Environments → Production → Auto-assign Custom Production Domains*
+     **off**; then the Git build of `main` (or *Redeploy* of that new `main` deployment, without build
+     cache) creates a staged production deployment.
+   - Never promote a deployment that was built before A.4.
+3. Verify the staged deployment (Vercel login, or `vercel curl`): `/api/health` → `config_ok: true`,
+   `/healthz` → `OK`, the Google sign-in redirect uses the production client and
+   `https://shamirsecurity.vercel.app/api/google/callback`.
+4. *Promote* it to the production domain. Turn auto-assign back on if wanted.
+5. Run §D. Turn on GitHub branch protection for `main` afterwards (requires a PR and the `backend`
+   and `frontend` checks; doing it earlier would block the fast-forward).
+
+## D. Production smoke test
+
+Automated (Claude, public, read-only):
+- [ ] `/`, `/privacy`, `/terms`, `/brand/logo-480.webp`, JS/CSS assets → 200 without login
+- [ ] `/healthz` → `OK`; `/api/health` → `{"status":"ok","config_ok":true}` (no other data)
+- [ ] Security headers: `X-Content-Type-Options`, `Referrer-Policy`, `X-Frame-Options`,
+      `Permissions-Policy`, `Strict-Transport-Security`; `/api/*` `Cache-Control: no-store`
+- [ ] CORS: a foreign `Origin` gets no `Access-Control-Allow-Origin`
+- [ ] Vault APIs without a token → 401; retired routes (`/api/login`, …) → 410
+- [ ] Google redirect: production `client_id`, production callback
+- [ ] A preview URL still redirects to the Vercel login
+
+Owner (browser, one throwaway account `svtest-YYYYMMDD-1`, created only with approval):
+- [ ] Register → Google → Drive `<username>_share1.txt` created → `local_share.enc` downloaded
+- [ ] Unlock + TOTP enrolment (Google step-up) → add, view, copy, edit, delete an entry
+- [ ] Same TOTP code twice → refused
+- [ ] Recovery → new file works; *Sign out everywhere* ends a second tab's session
+- [ ] One existing (legacy) vault: unlock with its old `local_share.enc` (read-only check)
+- [ ] Existing data intact: counts from §A.1 unchanged except the throwaway account
+
+Then watch runtime logs for 48 h: 5xx, `redirect_uri_mismatch`, 429/503 spikes.
+
+## E. Remaining browser acceptance tests on staging
+
+Stable preview URL (Vercel login), test account only, staging data only. Automated equivalents
+pass (TESTING.md); these confirm the real Google/Drive/authenticator path.
+
+1. Vault: add 2 entries, edit one (service, username, password), delete the other, reload.
+2. Sign out; unlock with password + `local_share.enc` + TOTP; reuse the same code within 30 s → refused; an expired code → refused.
+3. Recovery (*Lost your local share?*) → same Google account → TOTP → new password → new file → unlock. Repeat once.
+4. Recovery with a **different** Google account → refused, nothing changes.
+5. Two tabs → *Sign out everywhere* in one → the other must unlock again.
+6. *Rotate vault key* → TOTP + Google → new file. The old file fails (`KEY_MISMATCH`), the new one works, entries intact.
+7. During a rotation, edit an entry in a second tab → rotation refused (`SV_ENTRIES_CHANGED`), edit preserved, retry succeeds.
+8. Google Drive: one new `<username>_share1.txt` per rotation; the app sees no other files.
+9. Tutorials: first visit shows the guide; next/back/arrow keys; Escape skips; *Help* replays.
+10. Phone or narrow window, and one non-Chrome browser: homepage, unlock, vault table, edit dialog usable.
+
+## F. Fix-forward and maintenance (never Render, never the old deployment)
+
+| Situation | Action |
+|---|---|
+| Release build fails | Nothing changes on the domain. Fix on the branch, re-verify on the preview, push again. |
+| First release live but broken | No earlier patched production deployment exists. **Settings → Pause project** (fails closed; data safe). Fix forward on the branch, verify on the preview, redeploy, unpause. |
+| A later release breaks | *Instant Rollback* to the previous **patched** production deployment. |
+| Migration-001 problem | `001_additive_rollback.sql` only while no patched backend serves traffic. |
+| Suspected key leak | Rotate that one secret in Supabase/Google, update the Production variable, redeploy. `DATA_ENCRYPTION_KEY` needs a re-encryption plan first. |
+
+After a few stable days, delete production deployments older than the release (incl. `i5fe9jwf1`)
+so they can never be promoted. *(approval)*
+
+`003_legacy_secret_cleanup.sql` runs only after: the release is live, the affected-user
+remediation (CONTAINMENT Step 3) is under way, a fresh verified backup exists, and a separate approval.
+
+## G. Render retirement (after 7 stable days; each step a separate approval)
 
 1. Remove the Render redirect URIs from the production OAuth client.
-2. Delete the suspended Render services. They hold only the anon key; nothing to migrate.
-3. Update the GitHub repository *Website* field and any shared links to `https://shamirsecurity.vercel.app`.
-4. Separate decisions, not part of this release: legacy Supabase JWT key rotation (CONTAINMENT
-   step 4), `003_legacy_secret_cleanup.sql` (after the affected-user recovery plan),
-   deleting the old branch previews and the unused `parikshith18/shamirsecurity` project.
-
-## E. Test matrix (staging preview, commit `cf5f594` and later)
-
-✅ A = verified by Claude (automated or API) · ✅ U = verified by you in the browser · ⏳ = still to do in the browser
-
-| Area | Status | Evidence |
-|---|---|---|
-| Backend health, config, Supabase connectivity | ✅ A | `/api/health` ok, `config_ok: true` |
-| Registration + Google OAuth + Drive share1 + local share download | ✅ U | your test after enabling the Drive API |
-| Registration failure paths (Drive disabled, quota, scope missing, DB failure) | ✅ A | `test_registration_failures.py` (17) |
-| Password add / view / **update / delete** | ✅ A ⏳ U | `test_vault_entries.py` (8) + mocked-UI check; browser check below |
-| Normal unlock + TOTP enrolment + TOTP unlock, replay refused | ✅ A ⏳ U | `test_flows.py`, `test_phase3_controls.py` |
-| Recovery and repeated recovery; wrong Google account refused | ✅ A ⏳ U | `test_recovery.py` |
-| Session revocation (sign out everywhere, after recovery/rotation) | ✅ A ⏳ U | `test_phase3_controls.py`, `test_vault_entries.py` |
-| Key rotation; old local share and old Drive share revoked; races | ✅ A ⏳ U | rotation tests, pg migration tests |
-| Legacy vaults and v1 `local_share.enc` files | ✅ A | real legacy fixtures (`tests/fixtures`), unlock/update/delete on them |
-| Route authorization (every route reviewed), IDOR, share2 never deletable | ✅ A | `test_security_regressions.py` |
-| Rate limiting incl. spoofed `X-Forwarded-For` | ✅ A | 11th attempt → 429 on the preview |
-| CORS, security headers, retired routes 410, forged token 401 | ✅ A | preview checks |
-| Frontend lint 0 problems, build, responsive 320–1280 px | ✅ A | eslint, headless Chrome screenshots |
-| Secrets: none in Git history or bundles; `staging-oauth.json` never committed | ✅ A | detect-secrets, history scan |
-| Real browsers other than Chrome (Firefox / Safari / a phone) | ⏳ U | |
-
-### Remaining browser checks (preview, ~20 min)
-
-Open the stable preview URL (Vercel login), use a **test** account.
-
-1. Vault: add 2 entries, edit one (service, username and password), delete the other, reload: the changes stay.
-2. Sign out; unlock with password + `local_share.enc` + TOTP. Reuse the same TOTP code within 30 s → refused.
-3. Recovery: *Lost your local share?* → Google (same account) → TOTP → new password → new file. Unlock with the new file. Repeat once.
-4. Recovery with a **different** Google account → refused, nothing changes.
-5. Open the vault in two tabs → *Sign out everywhere* in one → the other tab's next action asks you to unlock again.
-6. Security → *Rotate vault key* → TOTP + Google → new file downloads. The **old** file now fails (`KEY_MISMATCH`), the new one works, entries are intact.
-7. Google Drive: one `<username>_share1.txt` per rotation; the app sees no other files.
-8. Phone (or narrow window): homepage, unlock, vault table and edit dialog are usable.
+2. Delete the suspended Render services (they only ever held the anon key; nothing to migrate).
+3. Update the GitHub *Website* field and shared links to `https://shamirsecurity.vercel.app`.
+4. Separate decisions: legacy Supabase JWT key rotation (CONTAINMENT Step 4), old branch previews,
+   the unused `parikshith18/shamirsecurity` Vercel project (verify it first).

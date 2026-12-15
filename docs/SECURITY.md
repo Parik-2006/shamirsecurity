@@ -1,5 +1,11 @@
 # ShamirSecurity: security model and remediation record
 
+Status (2026-12-15): every finding below is fixed in the release commit and covered by the
+automated suite ([TESTING.md](TESTING.md)). The fixes protect users only once the release is
+live in production ([RELEASE.md](RELEASE.md)). Open, separately approved items: per-user
+remediation of pre-containment vaults and `003` ([CONTAINMENT.md](CONTAINMENT.md) Step 3),
+and rotation of the legacy Supabase JWT keys (Step 4; the old anon key is in Git history).
+
 ## Architecture (after remediation)
 
 ```

@@ -1,0 +1,46 @@
+# Test evidence
+
+Last full run: 2026-12-15, release code `928464c` (later commits change only documentation
+and test-file comments). CI runs the same backend and frontend suites on every push to
+`main` and `security/vercel-migration` (`.github/workflows/ci.yml`).
+
+## How each kind of test reaches the system
+
+| Kind | What is real | What is replaced |
+|---|---|---|
+| **Real PostgreSQL** (`test_migrations_pg.py`) | A local PostgreSQL server (`pgserver`), the actual migration files, `sv_rotate_vault`, `sv_rate_limit_hit`, RLS and grants | Supabase's hosted services (a small role/schema stub stands in for them) |
+| **Application flows** (all other backend tests) | The real Flask app, cryptography, Shamir math, token handling, authorization and rate-limit logic | Supabase (`FakeSupabase`, in memory) and Google OAuth/Drive (`FakeGoogle`) |
+| **Legacy compatibility** | Fixtures produced by the unmodified old code (commit `003188a`): v1 `local_share.enc`, legacy rows | — |
+| **Frontend unit** (Vitest + Testing Library) | React components in jsdom | Browser layout, network |
+| **Responsive / layout** (headless Chrome, local scripts) | Real Chrome rendering of the built UI at fixed viewports | Backend (static UI states) |
+| **Staging preview** (protected Vercel deployment) | Vercel, the Flask function, the staging Supabase project, the staging Google OAuth client | Production data (never used) |
+
+## Results
+
+| Suite | Result |
+|---|---|
+| Backend `pytest` | **171 passed**, 0 failed, 0 skipped |
+| — `test_security_regressions` (S1–S17 incl. TOTP replay/oracle (S10) and Google-account binding (S8), every route's authorization, IDOR, share2 never deletable) | 57 |
+| — `test_flows` (registration incl. concurrent same name, unlock with TOTP enrolment, legacy unlock, wrong key, token binding/expiry) | 17 |
+| — `test_registration_failures` (Drive disabled, quota, scope, DB failure) | 17 |
+| — `test_phase3_controls` (sign-out-everywhere, fail-closed sessions, lockout resistance, step-up, rotation incl. concurrent add/edit and the owner's Google account) | 15 |
+| — `test_recovery` (legacy and empty vaults, repeated recovery, duplicate Drive files, attempt limit, callback replay) | 14 |
+| — `test_migrations_pg` (**real Postgres**: 000/001/002/002b/003, rollbacks, idempotency, atomic rotation refusing concurrent edits) | 13 |
+| — `test_crypto` (Shamir, v1/v2 share files, `::` salt parser) | 13 |
+| — `test_vault_entries` (add, view, update, delete, compare-and-swap) | 8 |
+| — `test_config`, `test_google_offline`, `test_audit_script` | 7, 6, 4 |
+| Frontend Vitest (tutorial behaviour, accessibility, privacy of field values, target coverage) | **11 passed** |
+| ESLint | 0 problems |
+| `npm run build` | OK |
+| `npm audit` | 0 vulnerabilities |
+| Secret scan (`detect-secrets` against `.secrets.baseline`, tracked files) | no new findings |
+| Git history scan for Supabase keys | only the legacy **anon** key of production (known; CONTAINMENT Step 4) |
+| Responsive, 2026-12-11 (before `928464c`) | 40 checks (5 scenarios × 8 viewports, 320–1920 px), 0 failures |
+| Responsive, 2026-12-15 on `928464c` | homepage + tutorial 8/8 viewports, Help navigation 3/3: 0 failures |
+| Clean clone from GitHub, CI recipe | see RELEASE.md status / final report |
+
+## Still needs a person in a browser
+
+These have automated equivalents above, but the real Google sign-in, Drive and authenticator
+path can only be confirmed by the owner on the staging preview: [RELEASE.md](RELEASE.md) §E.
+Production smoke tests after release: §D.

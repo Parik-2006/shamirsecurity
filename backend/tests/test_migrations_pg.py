@@ -172,13 +172,13 @@ def test_rotation_rpc_is_all_or_nothing(conn):
     assert denied(as_role(conn, "service_role", call, ("old-check", short)))
     assert denied(as_role(conn, "service_role", call, ("old-check", dup)))
     assert _state(conn) == before                                   # every refusal changed nothing
-    conn.execute("UPDATE public.shares SET encrypted_password='c-edited' WHERE id=%s", (ids[0],))
+    conn.execute("UPDATE public.shares SET encrypted_password='c-edited' WHERE id=%s", (ids[0],))  # pragma: allowlist secret
     edited = json.dumps([{"id": ids[0], "old_encrypted_password": "c-a", "encrypted_password": "n-a"},
                          {"id": ids[1], "old_encrypted_password": "c-b", "encrypted_password": "n-b"}])
     before_edited = _state(conn)
     assert denied(as_role(conn, "service_role", call, ("old-check", edited)))  # stale edit cannot be overwritten
     assert _state(conn) == before_edited
-    conn.execute("UPDATE public.shares SET encrypted_password='c-a' WHERE id=%s", (ids[0],))
+    conn.execute("UPDATE public.shares SET encrypted_password='c-a' WHERE id=%s", (ids[0],))  # pragma: allowlist secret
     # API roles may not call it at all
     assert denied(as_role(conn, "anon", call, ("old-check", good)))
     # success: everything switches together and the epoch is bumped

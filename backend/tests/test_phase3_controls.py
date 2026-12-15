@@ -253,7 +253,7 @@ def test_rotation_aborts_if_an_entry_is_edited_concurrently(client, google, fake
             "id": fake_db.rows("shares", username=username)[1]["id"],
             "service_name": "mail-updated",
             "service_username": "owner",
-            "password_to_save": "pw-updated",
+            "password_to_save": "pw-updated",  # pragma: allowlist secret
         }))
 
     monkeypatch.setattr(svapp, "drive_upload_share1", upload_and_edit)
