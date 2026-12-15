@@ -18,14 +18,16 @@ owner's credentials is done; the remaining steps are owner actions behind approv
 | `003_legacy_secret_cleanup.sql` | **Not run.** Needs affected-user remediation, a verified backup and separate approval | §F |
 | `main` / `security/vercel-migration` | `main` was fast-forwarded to the release (`928464c`) on 2026-12-11; later documentation-only commits are on `security/vercel-migration` only (§B) | `git log` |
 | GitHub CI on the release commit | Green (runs #9 and #10 on `928464c`) | GitHub Actions |
-| Public domain | Still serves the **previous** application (`/api/health` → 404). The push of `main` did **not** change it | HTTP check 2026-12-15 |
+| Public domain | Still serves the **previous** application (`/api/health` → 404). The push of `main` did **not** change it: Vercel reported it *"Canceled by Ignored Build Step"* | HTTP check and GitHub commit status, 2026-12-15 |
 | Previews (incl. `git-main` alias) | Protected (redirect to Vercel login) | HTTP check 2026-12-15 |
 | Production env vars, OAuth consent screen, Ignored Build Step | **Pending** owner dashboard work (§A.2–A.7) | |
 | Browser acceptance tests on staging | Partly done; remaining list in §E | TESTING.md |
 
-**Unknown that must be resolved first (§A.0):** why the `main` push of 2026-12-11 did not replace
-production. Until the dashboard shows the answer, nothing more is pushed to `main`, because a push
-could build production with the old Production variables.
+**Why `main` is held back:** the 2026-12-11 `main` build was skipped by the project's current
+*Ignored Build Step*, whose exact command is not yet confirmed (§A.0). Until it is, nothing more is
+pushed to `main`: if that command lets a later commit through, production would be built with the old
+Production variables. After §A.0/A.6, `main` is fast-forwarded with
+`git push origin security/vercel-migration:main` (no merge, no force).
 
 ## A. Before deployment (owner, in this order)
 
@@ -33,16 +35,15 @@ could build production with the old Production variables.
 
 Project `shamirsecurity`, scope `parikshith-b-bilchodes-projects`:
 
-1. **Deployments**, filter Branch = `main`: is there a deployment of `928464c`? Its *Environment*
-   (Production / Preview) and status (Ready / Error / Canceled = ignored build step)?
-2. **Settings → Environments → Production**: *Branch Tracking* branch name, and whether
-   *Auto-assign Custom Production Domains* is on.
-3. **Settings → Git**: *Ignored Build Step* (current command) and whether the Git repository is connected.
+1. **Deployments**, filter Branch = `main`: confirm the `928464c` build shows *Canceled* (GitHub
+   already reports "Canceled by Ignored Build Step"), and note any older Ready production deployment.
+2. **Settings → Environments → Production**: *Branch Tracking* branch name.
+3. **Settings → Git**: the **current Ignored Build Step command** (copy it as text; it is not secret)
+   and whether the Git repository is connected.
 4. **Settings → Deployment Protection**: *Standard Protection* (previews protected, production domain public).
 
-Report the four answers (no values of any variable). They decide whether §C uses a Git push or a
-redeploy, and whether a production deployment of `928464c` built with the **old** variables already
-exists. **Such a deployment must never be promoted** (its functions carry the old environment).
+Report the four answers (no values of any variable). **Any production deployment built before A.4
+must never be promoted** (its functions carry the old environment).
 
 ### A.1 Production backup and migration-001 verification
 
@@ -90,7 +91,9 @@ not break production.
 Only if A.1 reported **0** rows encrypted with a data key. Otherwise stop: the existing
 `DATA_ENCRYPTION_KEY` must be found and reused.
 
-Each command copies the value straight to the clipboard, so it is never shown:
+Each command copies the value straight to the clipboard, so it is never shown. First check that
+*Settings → System → Clipboard → Clipboard history* and *Share across devices* are **off** (otherwise
+the secrets are kept on the machine or synced; if they were on, clear the clipboard history afterwards):
 
 ```
 backend\.venv\Scripts\python.exe -c "import secrets,subprocess;subprocess.run('clip',input=secrets.token_urlsafe(48).encode())"
@@ -180,15 +183,24 @@ only. At the gate, `main` is fast-forwarded to the approved commit (no merge com
 ## C. Production deployment (after approval)
 
 1. Fast-forward `main` to the approved commit: `git push origin security/vercel-migration:main`.
-2. Produce a **new** production build that uses the new Production variables, without the domain:
-   - Preferred: *Settings → Environments → Production → Auto-assign Custom Production Domains*
-     **off**; then the Git build of `main` (or *Redeploy* of that new `main` deployment, without build
-     cache) creates a staged production deployment.
-   - Never promote a deployment that was built before A.4.
-3. Verify the staged deployment (Vercel login, or `vercel curl`): `/api/health` → `config_ok: true`,
-   `/healthz` → `OK`, the Google sign-in redirect uses the production client and
+   With A.6 in place this Git build of `main` would go **straight to the public domain**, so first
+   decide: either let it (then skip to step 4, the build is verified live), or, preferred, keep A.6
+   blocking `main` for this one push and stage the build with the CLI (step 2).
+2. Staged production build (Vercel's documented method, free; the CLI is run with `npx`, nothing installed globally):
+   ```
+   git clone https://github.com/Parik-2006/shamirsecurity.git "%TEMP%\ss-release" && cd /d "%TEMP%\ss-release"
+   git checkout <approved full sha>
+   npx vercel@latest login
+   npx vercel@latest link --scope parikshith-b-bilchodes-projects --project shamirsecurity
+   npx vercel@latest deploy --prod --skip-domain
+   ```
+   A fresh clone, so no `.env`, `.venv` or backups are uploaded. The command prints a deployment URL
+   that is built with the **Production** variables but not assigned to `shamirsecurity.vercel.app`.
+   Never promote a deployment that was built before A.4.
+3. Verify the staged deployment: `npx vercel@latest curl /api/health --deployment <url>` →
+   `config_ok: true`; `/healthz` → `OK`; the Google sign-in redirect uses the production client and
    `https://shamirsecurity.vercel.app/api/google/callback`.
-4. *Promote* it to the production domain. Turn auto-assign back on if wanted.
+4. `npx vercel@latest promote <url>`; then set A.6 to the release command if it was held.
 5. Run §D. Turn on GitHub branch protection for `main` afterwards (requires a PR and the `backend`
    and `frontend` checks; doing it earlier would block the fast-forward).
 
@@ -228,7 +240,7 @@ pass (TESTING.md); these confirm the real Google/Drive/authenticator path.
 7. During a rotation, edit an entry in a second tab → rotation refused (`SV_ENTRIES_CHANGED`), edit preserved, retry succeeds.
 8. Google Drive: one new `<username>_share1.txt` per rotation; the app sees no other files.
 9. Tutorials: first visit shows the guide; next/back/arrow keys; Escape skips; *Help* replays.
-10. Phone or narrow window, and one non-Chrome browser: homepage, unlock, vault table, edit dialog usable.
+10. Phone or narrow window, and one non-Chrome browser: homepage, unlock, MFA pages (incl. the Help button position), vault table, edit dialog usable.
 
 ## F. Fix-forward and maintenance (never Render, never the old deployment)
 

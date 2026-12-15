@@ -33,11 +33,12 @@ and test-file comments). CI runs the same backend and frontend suites on every p
 | ESLint | 0 problems |
 | `npm run build` | OK |
 | `npm audit` | 0 vulnerabilities |
+| `pip-audit -r backend/requirements.txt` | No known vulnerabilities |
 | Secret scan (`detect-secrets` against `.secrets.baseline`, tracked files) | no new findings |
 | Git history scan for Supabase keys | only the legacy **anon** key of production (known; CONTAINMENT Step 4) |
 | Responsive, 2026-12-11 (before `928464c`) | 40 checks (5 scenarios × 8 viewports, 320–1920 px), 0 failures |
-| Responsive, 2026-12-15 on `928464c` | homepage + tutorial 8/8 viewports, Help navigation 3/3: 0 failures |
-| Clean clone from GitHub, CI recipe | see RELEASE.md status / final report |
+| Responsive, 2026-12-15 on `928464c` | homepage + tutorial 8/8 viewports, Help navigation 3/3: 0 failures. `928464c` changed only the Help button CSS; the Help button's placement on the MFA pages was not re-rendered (the MFA harness page no longer exists) and is part of §E step 10 |
+| Clean clone of `928464c` from GitHub, fresh venv + `npm ci` | runtime lock files identical; backend 171 passed / 0 skipped; frontend 11 passed; ESLint OK; build OK; `npm audit` 0; `pip-audit` none |
 
 ## Still needs a person in a browser
 
