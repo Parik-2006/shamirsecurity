@@ -4,34 +4,36 @@ The single ordered runbook for taking the patched application live on
 `https://shamirsecurity.vercel.app`. Background: [DEPLOYMENT.md](DEPLOYMENT.md),
 [SECURITY.md](SECURITY.md), [CONTAINMENT.md](CONTAINMENT.md), test evidence: [TESTING.md](TESTING.md).
 
-## 0. Current status (2026-12-15)
+## 0. Current status (2026-12-16)
 
-**The new application is NOT live in production.** Everything that can be done without the
-owner's credentials is done; the remaining steps are owner actions behind approval gates.
+**The new application is NOT live in production.** Backup and migration verification are done;
+the next step is the production secrets and environment variables (§A.2–A.4).
 
 | Item | Status | Evidence |
 |---|---|---|
 | Containment: `002_rls_lockdown.sql`, `002b_storage_lockdown.sql` on production | Done (2026-12-10) | CONTAINMENT.md |
 | Render services | Suspended, auto-deploy off | CONTAINMENT.md |
-| `001_additive.sql` on production | **Executed manually; post-migration verification pending** | Verified by the backup tool (§A.1) |
-| Production backup + restore test | **Pending.** Attempt 1 (2026-12-15): all production checks and counts PASS; restore comparison FAIL on the three `DOUBLE PRECISION` tables. Cause: a defect in the tool's fingerprint (float output depended on the session's `extra_float_digits`), reproduced locally and fixed; that backup is kept, unverified. Re-run pending | §A.1 |
+| `001_additive.sql` on production | Executed manually; **verified PASS** 2026-12-15 19:39 UTC | §A.1 result |
+| RLS / permission lockdown | **Verified PASS** (all 12 checks) | §A.1 result |
+| Production backup + isolated restore test | **PASS** (backup `20261215-193909Z`, POST-MIGRATION-001). The earlier attempt `20261215-183758Z` failed only because of a tool defect, now fixed; both are kept | §A.1 result |
+| Data encrypted with a `DATA_ENCRYPTION_KEY` | **0 rows**: fresh `JWT_SECRET` / `DATA_ENCRYPTION_KEY` may be generated | §A.1 result |
 | `003_legacy_secret_cleanup.sql` | **Not run.** Needs affected-user remediation, a verified backup and separate approval | §F |
-| `main` / `security/vercel-migration` | `main` was fast-forwarded to the release (`928464c`) on 2026-12-11; later documentation-only commits are on `security/vercel-migration` only (§B) | `git log` |
-| GitHub CI on the release commit | Green (runs #9 and #10 on `928464c`) | GitHub Actions |
-| Public domain | Still serves the **previous** application (`/api/health` → 404). The push of `main` did **not** change it: Vercel reported it *"Canceled by Ignored Build Step"* | HTTP check and GitHub commit status, 2026-12-15 |
+| `main` / `security/vercel-migration` | Synchronized (fast-forward, 2026-12-16). Application code unchanged since `928464c`; later commits are documentation and test comments | `git log` |
+| GitHub CI | Green on every release-branch commit | GitHub Actions |
+| Public domain | Still serves the **previous** application (`/api/health` → 404). `main` pushes are *"Canceled by Ignored Build Step"* | HTTP check and GitHub commit status |
+| Vercel project settings (§A.0) | Verified by the owner 2026-12-16: Ignored Build Step lets **only** `security/vercel-migration` build; production branch `main`; Standard Deployment Protection | owner |
 | Previews (incl. `git-main` alias) | Protected (redirect to Vercel login) | HTTP check 2026-12-15 |
-| Production env vars, OAuth consent screen, Ignored Build Step | **Pending** owner dashboard work (§A.2–A.7) | |
+| Production env vars, OAuth consent screen | **Pending** owner dashboard work (§A.2–A.5). The Ignored Build Step stays unchanged until §C | |
 | Browser acceptance tests on staging | Partly done; remaining list in §E | TESTING.md |
 
-**Why `main` is held back:** the 2026-12-11 `main` build was skipped by the project's current
-*Ignored Build Step*, whose exact command is not yet confirmed (§A.0). Until it is, nothing more is
-pushed to `main`: if that command lets a later commit through, production would be built with the old
-Production variables. After §A.0/A.6, `main` is fast-forwarded with
-`git push origin security/vercel-migration:main` (no merge, no force).
+**Branch rule:** `main` follows `security/vercel-migration` by fast-forward only
+(`git push origin security/vercel-migration:main`; no merge, no force). While the current Ignored
+Build Step is in place, a `main` push builds nothing, so production cannot be rebuilt with the old
+Production variables.
 
 ## A. Before deployment (owner, in this order)
 
-### A.0 Read the Vercel project state (dashboard, read-only)
+### A.0 Read the Vercel project state (dashboard, read-only) — done 2026-12-16 (see §0)
 
 Project `shamirsecurity`, scope `parikshith-b-bilchodes-projects`:
 
@@ -79,6 +81,32 @@ A count mismatch is investigated read-only; nothing is deleted or changed.
 
 Equivalent manual cross-check in the SQL editor (read-only): `db/migrations/000_readonly_exposure_check.sql`
 Query A (catalog only) and Query B (counts only).
+
+#### A.1 result (2026-12-15, verified from the manifest)
+
+Backup `P:\New folder\shamirsecurity-backups\post-migration-001\20261215-193909Z\`, label
+*PRODUCTION backup created AFTER migration 001_additive.sql*, project `tacsrdvzgcsucparujcr`.
+Both backup folders are kept read-only; the encrypted files stay outside the repository.
+
+| Check | Result |
+|---|---|
+| Overall | **PASS** (backup verified, checks passed, counts match) |
+| Migration 001 objects, RLS on all 6 public tables, grants, policies, buckets, `sv_` function rights | 12/12 PASS |
+| Counts: vault users 6, entries 9, pending 13, recovery 5, TOTP 4, Storage objects 1 | all match |
+| Restore (PostgreSQL 17, no network): 6/6 table fingerprints (row count + md5 + RLS) | all match; `pg_restore` exit 0, 0 error lines |
+| Production unchanged during the dump (fingerprints before = after) | yes |
+| Storage object (bucket `vault_shares`) | 0 bytes; production metadata size 0; content md5 = production eTag; sha256 of restored file matches; it is a Supabase `.emptyFolderPlaceholder`, not a share |
+| Encrypted archive | SSBK1 format, sha256 `c95f2f68…008cd` = manifest; decrypted dump hash verified during the run |
+| Rows encrypted with a data key | 0 |
+| Production session defaults | PostgreSQL 17.6, `extra_float_digits=0`, `TimeZone=UTC` |
+
+**Why attempt 1 (`20261215-183758Z`) failed:** production sessions default to `extra_float_digits=0`,
+which prints `DOUBLE PRECISION` values rounded to 15 significant digits, while the restore container
+prints them exactly. The tool hashed the printed text, so the three tables with float `created_at`
+columns hashed differently although the data was identical. The tool now pins all output settings
+(exact floats) on both sides; this was reproduced and regression-tested on synthetic data, including
+detection of a 1-ulp float change, missing/extra rows, NULL/empty-string swaps and RLS changes. The
+`shares` table (no float columns) has the same fingerprint in both attempts.
 
 ### A.2 Supabase server key (recommended)
 

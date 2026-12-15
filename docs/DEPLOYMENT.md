@@ -133,7 +133,7 @@ uses the **staging** project (§4a), never production.
 The ordered, step-by-step version for this release is [RELEASE.md](RELEASE.md).
 
 - [x] Containment done and verified (000 Query A clean). Render **suspended**, auto-deploy off.
-- [x] `001` applied to production *(executed manually; verification pending: RELEASE.md §A.1)*. Re-run Query A: `vault_accounts`, `sv_rate_limits`,
+- [x] `001` applied to production *(executed manually; verified PASS with an encrypted, restore-tested backup on 2026-12-15: RELEASE.md §A.1)*. Re-run Query A: `vault_accounts`, `sv_rate_limits`,
       new columns present; `anon_executable_functions` lists no `sv_` function. (Supabase's own
       `rls_auto_enable` may appear: it `RETURNS event_trigger`, so Postgres refuses to call it directly
       and it can't be invoked through the API. It's harmless.)
