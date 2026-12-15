@@ -14,7 +14,7 @@ owner's credentials is done; the remaining steps are owner actions behind approv
 | Containment: `002_rls_lockdown.sql`, `002b_storage_lockdown.sql` on production | Done (2026-12-10) | CONTAINMENT.md |
 | Render services | Suspended, auto-deploy off | CONTAINMENT.md |
 | `001_additive.sql` on production | **Executed manually; post-migration verification pending** | Verified by the backup tool (§A.1) |
-| Production backup + restore test | **Pending** (owner runs the local backup tool) | §A.1 |
+| Production backup + restore test | **Pending.** Attempt 1 (2026-12-15): all production checks and counts PASS; restore comparison FAIL on the three `DOUBLE PRECISION` tables. Cause: a defect in the tool's fingerprint (float output depended on the session's `extra_float_digits`), reproduced locally and fixed; that backup is kept, unverified. Re-run pending | §A.1 |
 | `003_legacy_secret_cleanup.sql` | **Not run.** Needs affected-user remediation, a verified backup and separate approval | §F |
 | `main` / `security/vercel-migration` | `main` was fast-forwarded to the release (`928464c`) on 2026-12-11; later documentation-only commits are on `security/vercel-migration` only (§B) | `git log` |
 | GitHub CI on the release commit | Green (runs #9 and #10 on `928464c`) | GitHub Actions |
