@@ -27,6 +27,7 @@ the next step is the production secrets and environment variables (§A.2–A.4).
 | Production env vars (§A.4) | **Done and verified 2026-12-16** (see §A.4 result): exactly the six required, all Production-only; nine obsolete ones removed | `vercel env list` |
 | Preview env vars | Six, all scoped to `security/vercel-migration`, staging values; not changed by this step. Note: Preview `JWT_SECRET`/`DATA_ENCRYPTION_KEY` were replaced on 2026-12-15 19:54–19:55 UTC (see §A.4 result) | `vercel env list` |
 | Google OAuth (§A.5) | Done by the owner; the client ID and callback are confirmed only by the first production sign-in (§D) | owner |
+| Search Console verification file | Integrated (`frontend/public/google05f0b85c667049b9.html`); *Verify* after the production deployment | §A.5, §D |
 | Browser acceptance tests on staging | Partly done; remaining list in §E | TESTING.md |
 
 **Branch rule:** `main` follows `security/vercel-migration` by fast-forward only
@@ -205,6 +206,10 @@ Optional, normally unset: `BACKEND_URL` (defaults to `FRONTEND_URL`, same origin
       file name and its one-line content (not secret); it is added to `frontend/public/`, ships with the
       release, and you click *Verify* once production is live. Limitation: on a free `vercel.app`
       subdomain this is the only available method (no DNS access); no domain is bought.
+      **Integrated 2026-12-16:** `frontend/public/google05f0b85c667049b9.html` (53 bytes, exact content,
+      no trailing newline), copied unchanged into `frontend/dist/` by the build. Vercel serves real
+      `public/` files before the SPA rewrite (checked on preview `f184a2a` with other root files; a
+      missing file falls back to `index.html`). Pending: production deployment, then *Verify* in Search Console.
 - Do not modify the staging Google Cloud project or any NexusFlow credentials.
 
 ### A.6 Vercel *Settings → Git → Ignored Build Step*
@@ -268,6 +273,7 @@ only. At the gate, `main` is fast-forwarded to the approved commit (no merge com
 
 Automated (Claude, public, read-only):
 - [ ] `/`, `/privacy`, `/terms`, `/brand/logo-480.webp`, JS/CSS assets → 200 without login
+- [ ] `/google05f0b85c667049b9.html` → 200, body exactly `google-site-verification: google05f0b85c667049b9.html` (not the SPA); then click *Verify* in Search Console
 - [ ] `/healthz` → `OK`; `/api/health` → `{"status":"ok","config_ok":true}` (no other data)
 - [ ] Security headers: `X-Content-Type-Options`, `Referrer-Policy`, `X-Frame-Options`,
       `Permissions-Policy`, `Strict-Transport-Security`; `/api/*` `Cache-Control: no-store`
