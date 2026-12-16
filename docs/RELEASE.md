@@ -21,9 +21,12 @@ the next step is the production secrets and environment variables (§A.2–A.4).
 | `main` / `security/vercel-migration` | Synchronized (fast-forward, 2026-12-16). Application code unchanged since `928464c`; later commits are documentation and test comments | `git log` |
 | GitHub CI | Green on every release-branch commit | GitHub Actions |
 | Public domain | Still serves the **previous** application (`/api/health` → 404). `main` pushes are *"Canceled by Ignored Build Step"* | HTTP check and GitHub commit status |
-| Vercel project settings (§A.0) | Verified by the owner 2026-12-16: Ignored Build Step lets **only** `security/vercel-migration` build; production branch `main`; Standard Deployment Protection | owner |
+| Vercel project settings (§A.0) | Read through the Vercel CLI API, 2026-12-16: Ignored Build Step is `exit 0` (**every** Git build is skipped, on all branches); production branch `main`; Deployment Protection *Standard* (`all_except_custom_domains`), password protection off | `vercel api /v9/projects`, `vercel project protection` |
+| Production domain | `shamirsecurity.vercel.app` → `dpl_Bh8SN…` (old `003188a`, 2026-04-05). Production builds of `928464c` and `a3bb79a` are CANCELED, never aliased; no production deployment of the new code exists | `vercel api` deployments + alias |
 | Previews (incl. `git-main` alias) | Protected (redirect to Vercel login) | HTTP check 2026-12-15 |
-| Production env vars, OAuth consent screen | **Pending** owner dashboard work (§A.2–A.5). The Ignored Build Step stays unchanged until §C | |
+| Production env vars (§A.4) | **Done and verified 2026-12-16** (see §A.4 result): exactly the six required, all Production-only; nine obsolete ones removed | `vercel env list` |
+| Preview env vars | Six, all scoped to `security/vercel-migration`, staging values; not changed by this step. Note: Preview `JWT_SECRET`/`DATA_ENCRYPTION_KEY` were replaced on 2026-12-15 19:54–19:55 UTC (see §A.4 result) | `vercel env list` |
+| Google OAuth (§A.5) | Done by the owner; the client ID and callback are confirmed only by the first production sign-in (§D) | owner |
 | Browser acceptance tests on staging | Partly done; remaining list in §E | TESTING.md |
 
 **Branch rule:** `main` follows `security/vercel-migration` by fast-forward only
@@ -155,6 +158,35 @@ No variable may be shared between Preview and Production.
 
 Optional, normally unset: `BACKEND_URL` (defaults to `FRONTEND_URL`, same origin), `ALLOWED_ORIGINS`, `LOG_LEVEL`.
 
+#### A.4 result (2026-12-16, Vercel CLI 69.2.0, account `parik-2006`)
+
+| Variable | Production | Preview (`security/vercel-migration`) | Action | Verification |
+|---|---|---|---|---|
+| `SUPABASE_URL` | present, Config | present, Config | kept | read back: production `https://tacsrdvzgcsucparujcr.supabase.co`; preview `https://wwtkjipyemlxiiuytglf.supabase.co` |
+| `SUPABASE_SERVICE_ROLE_KEY` | present, Sensitive | present, Sensitive | kept (owner decision) | not readable (Sensitive); `config_ok` after deployment rejects anon/publishable keys |
+| `GOOGLE_CREDENTIALS_JSON` | present, Sensitive | present, Sensitive | kept (original production client) | not readable (Sensitive); confirmed by the first production sign-in (§D) |
+| `FRONTEND_URL` | present | present | kept | read back: production `https://shamirsecurity.vercel.app`; preview = stable branch preview URL |
+| `JWT_SECRET` | **added**, Sensitive | present, Sensitive | generated (64 chars, `secrets.token_urlsafe(48)`) | recovery copy verified; stored value proven byte-exact by the probe method |
+| `DATA_ENCRYPTION_KEY` | **added**, Sensitive | present, Sensitive | generated (`Fernet.generate_key()`) | valid Fernet key; recovery copy verified; byte-exact as above |
+| `FLASK_SECRET_KEY`, `SUPABASE_KEY`, `GOOGLE_CREDENTIALS_B64`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_CLIENT_ID`, `GOOGLE_REDIRECT_URI`, `GOOGLE_RECOVERY_REDIRECT_URI`, `VITE_API_URL`, `BACKEND_URL` | **removed** | never present | removed from Production only | absent from the listing; `BACKEND_URL` equalled the same-origin default (`backend/app.py`) |
+
+- No variable is shared between environments; Development is empty.
+- Values were sent through stdin, never in command arguments, files or output. A first attempt stored a
+  leading U+FEFF (Windows PowerShell wrote UTF-8 with BOM to the CLI's stdin); both secrets were
+  re-written with `--force` from the recovery copy using UTF-8 without BOM, after a probe variable
+  confirmed byte-exact storage. Probe variables were deleted.
+- Recovery copy (private, outside the repository): `P:\New folder\shamirsecurity-private\production-secrets.dpapi.json`
+  (Windows DPAPI, readable only by the owner's Windows account on this machine). Move both values
+  into the password manager with `copy-production-secret.ps1` in the same folder; the DPAPI file alone
+  is not a durable backup.
+- **Preview keys:** Preview `JWT_SECRET` and `DATA_ENCRYPTION_KEY` were replaced on 2026-12-15
+  19:54–19:55 UTC (the other four Preview variables date from 2026-12-10). They are independent of
+  the new production values. The existing preview build (`f184a2a`) still uses the previous staging
+  keys; a future preview build would use the new ones, and staging rows encrypted with the old staging
+  key (e.g. enrolled test authenticators) would then need re-enrolment.
+- Deferred, not resolved: rotation of the existing production Supabase server key and the legacy JWT
+  keys (CONTAINMENT Step 4).
+
 ### A.5 Google OAuth (project `shamirproject-485013`, original production client)
 
 - [ ] *APIs & Services → Library*: **Google Drive API** enabled.
@@ -198,9 +230,9 @@ Every row must be PASS, with evidence, before the owner's explicit approval.
 | Backup + isolated restore PASS | `manifest.json` `result: PASS` |
 | Migration 001 + RLS/permission checks PASS; counts match | same manifest |
 | A.0 answered; no production deployment built with old variables will be promoted | dashboard |
-| Production variables set exactly as A.4; legacy ones deleted; Preview untouched | dashboard list (names only) |
+| Production variables set exactly as A.4; legacy ones deleted; Preview untouched | **PASS** 2026-12-16, §A.4 result |
 | OAuth A.5 done (redirect URIs, branding, published) | console |
-| Ignored Build Step A.6 set | dashboard |
+| Ignored Build Step: currently `exit 0` (all Git builds skipped); production is staged with the CLI (§C), so A.6 can stay as is | `vercel api` |
 | Staging browser tests §E done | owner confirmation |
 | Backend + frontend regression green on the exact commit; GitHub CI green | TESTING.md, Actions |
 | `main` and `security/vercel-migration` point to the same approved commit | `git rev-parse` |
@@ -211,9 +243,9 @@ only. At the gate, `main` is fast-forwarded to the approved commit (no merge com
 ## C. Production deployment (after approval)
 
 1. Fast-forward `main` to the approved commit: `git push origin security/vercel-migration:main`.
-   With A.6 in place this Git build of `main` would go **straight to the public domain**, so first
-   decide: either let it (then skip to step 4, the build is verified live), or, preferred, keep A.6
-   blocking `main` for this one push and stage the build with the CLI (step 2).
+   With the current Ignored Build Step (`exit 0`) this push builds nothing, so the production build
+   is staged with the CLI (step 2). Do not switch to the A.6 command before the release is promoted:
+   it would let the next `main` push build straight onto the public domain.
 2. Staged production build (Vercel's documented method, free; the CLI is run with `npx`, nothing installed globally):
    ```
    git clone https://github.com/Parik-2006/shamirsecurity.git "%TEMP%\ss-release" && cd /d "%TEMP%\ss-release"
