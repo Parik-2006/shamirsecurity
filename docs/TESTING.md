@@ -19,7 +19,7 @@ and test-file comments). CI runs the same backend and frontend suites on every p
 
 | Suite | Result |
 |---|---|
-| Backend `pytest` | **171 passed**, 0 failed, 0 skipped |
+| Backend `pytest` (release candidate `15aa4da`, 2026-12-16, user-level Render-era variables removed from the environment) | **172 passed**, 0 failed, 0 skipped |
 | — `test_security_regressions` (S1–S17 incl. TOTP replay/oracle (S10) and Google-account binding (S8), every route's authorization, IDOR, share2 never deletable) | 57 |
 | — `test_flows` (registration incl. concurrent same name, unlock with TOTP enrolment, legacy unlock, wrong key, token binding/expiry) | 17 |
 | — `test_registration_failures` (Drive disabled, quota, scope, DB failure) | 17 |
@@ -28,17 +28,23 @@ and test-file comments). CI runs the same backend and frontend suites on every p
 | — `test_migrations_pg` (**real Postgres**: 000/001/002/002b/003, rollbacks, idempotency, atomic rotation refusing concurrent edits) | 13 |
 | — `test_crypto` (Shamir, v1/v2 share files, `::` salt parser) | 13 |
 | — `test_vault_entries` (add, view, update, delete, compare-and-swap) | 8 |
-| — `test_config`, `test_google_offline`, `test_audit_script` | 7, 6, 4 |
+| — `test_config` (incl. functions pinned to `bom1`), `test_google_offline`, `test_audit_script` | 8, 6, 4 |
 | Frontend Vitest (tutorial behaviour, accessibility, privacy of field values, target coverage) | **11 passed** |
 | ESLint | 0 problems |
 | `npm run build` | OK |
-| `npm audit` | 0 vulnerabilities |
+| `npm audit` | 0 vulnerabilities (after `semver` 6.3.1 → 6.3.2, GHSA-rfgr-cjwv-66j6, build-time only; production dependencies were already clean) |
 | `pip-audit -r backend/requirements.txt` | No known vulnerabilities |
 | Secret scan (`detect-secrets` against `.secrets.baseline`, tracked files) | no new findings |
 | Git history scan for Supabase keys | only the legacy **anon** key of production (known; CONTAINMENT Step 4) |
 | Responsive, 2026-12-11 (before `928464c`) | 40 checks (5 scenarios × 8 viewports, 320–1920 px), 0 failures |
 | Responsive, 2026-12-15 on `928464c` | homepage + tutorial 8/8 viewports, Help navigation 3/3: 0 failures. `928464c` changed only the Help button CSS; the Help button's placement on the MFA pages was not re-rendered (the MFA harness page no longer exists) and is part of §E step 10 |
 | Clean clone of `928464c` from GitHub, fresh venv + `npm ci` | runtime lock files identical; backend 171 passed / 0 skipped; frontend 11 passed; ESLint OK; build OK; `npm audit` 0; `pip-audit` none |
+
+| Clean clone of `8cdff89` from GitHub, 2026-12-16 | backend 171 / 0 skipped; frontend 11; ESLint OK; build OK, verification file copied byte-exact; `pip-audit` none; `npm audit` found the `semver` advisory above (fixed in `375b76d`) |
+| Secret scan, 2026-12-16 (`detect-secrets scan` of all tracked files vs. `.secrets.baseline`) | no findings outside the baseline (the baseline file's own hashes excluded) |
+| UI audit, 2026-12-16 on the release build (`vite preview`, headless Chrome; API stubbed only to reach MFA states) | **72/72**: 6 pages + 6 MFA states (unlock share step, unlock TOTP step, setup QR, setup verify, recovery start, recovery return) × 6 viewports (1440×900, 1366×657, 1024×768, 768×1024, 390×844, 320×568). Per check: no horizontal overflow; Help button visible, ≥24 px, overlapping no other control; reachable by Tab; Enter replays the tour with focus inside and the card on screen; Escape closes it and returns focus; named buttons/links, image alt text, labelled inputs, logos load, no console errors. Verification file served exact |
+| Staging deployment, 2026-12-16 (`dpl_BoBiBDCU…`, `15aa4da`, region `bom1`, branch alias of `security/vercel-migration`) | `/healthz` 200, `/api/health` `config_ok: true`; registration init returns the **staging** OAuth client (project `374349281273`, not production `860023536683`) and the staging callback, with PKCE; the probe row appeared in the **staging** database with only the encrypted payload; 12 pages/files 200; 4 vault APIs 401 without or with a forged token; 8 retired/debug routes 410; security headers present; `/api` grants no CORS to a foreign origin |
+| Region finding, 2026-12-16 | From Vercel's default `iad1` every Supabase call returned Cloudflare **526** (Supabase edge logs, colo IAD) and the backend failed closed (`RATE_LIMITER_UNAVAILABLE`); the identical build in `bom1` works. Both Supabase projects are in ap-south-1. Fixed in `15aa4da` (`regions: ["bom1"]`) |
 
 ## Still needs a person in a browser
 

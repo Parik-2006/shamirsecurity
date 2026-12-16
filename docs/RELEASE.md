@@ -6,8 +6,9 @@ The single ordered runbook for taking the patched application live on
 
 ## 0. Current status (2026-12-16)
 
-**The new application is NOT live in production.** Backup and migration verification are done;
-the next step is the production secrets and environment variables (§A.2–A.4).
+**The new application is NOT live in production.** Release candidate: `15aa4da`. Automated testing
+and the staging deployment are done; next: the owner's staging browser tests (§E), then the
+production deployment approval (§C).
 
 | Item | Status | Evidence |
 |---|---|---|
@@ -18,7 +19,9 @@ the next step is the production secrets and environment variables (§A.2–A.4).
 | Production backup + isolated restore test | **PASS** (backup `20261215-193909Z`, POST-MIGRATION-001). The earlier attempt `20261215-183758Z` failed only because of a tool defect, now fixed; both are kept | §A.1 result |
 | Data encrypted with a `DATA_ENCRYPTION_KEY` | **0 rows**: fresh `JWT_SECRET` / `DATA_ENCRYPTION_KEY` may be generated | §A.1 result |
 | `003_legacy_secret_cleanup.sql` | **Not run.** Needs affected-user remediation, a verified backup and separate approval | §F |
-| `main` / `security/vercel-migration` | Synchronized (fast-forward, 2026-12-16). Application code unchanged since `928464c`; later commits are documentation and test comments | `git log` |
+| `main` / `security/vercel-migration` | Synchronized at `15aa4da` (fast-forward only). Since `928464c`: documentation, the Search Console file, `semver` 6.3.2 (build-time), and `regions: ["bom1"]` | `git log` |
+| Function region | **`bom1`** (Mumbai), next to both Supabase projects (ap-south-1). From the default `iad1` every Supabase call got Cloudflare 526 and the backend failed closed | TESTING.md |
+| Staging deployment | `dpl_BoBiBDCU…` (`15aa4da`, `bom1`) on the branch URL `shamirsecurity-git-secur-27df4b-…`; staging client, callback and database confirmed. Previous target `dpl_GaBEAi6…` (`d925227`) kept | TESTING.md |
 | GitHub CI | Green on every release-branch commit | GitHub Actions |
 | Public domain | Still serves the **previous** application (`/api/health` → 404). `main` pushes are *"Canceled by Ignored Build Step"* | HTTP check and GitHub commit status |
 | Vercel project settings (§A.0) | Read through the Vercel CLI API, 2026-12-16: Ignored Build Step is `exit 0` (**every** Git build is skipped, on all branches); production branch `main`; Deployment Protection *Standard* (`all_except_custom_domains`), password protection off | `vercel api /v9/projects`, `vercel project protection` |
@@ -28,7 +31,7 @@ the next step is the production secrets and environment variables (§A.2–A.4).
 | Preview env vars | Six, all scoped to `security/vercel-migration`, staging values; not changed by this step. Note: Preview `JWT_SECRET`/`DATA_ENCRYPTION_KEY` were replaced on 2026-12-15 19:54–19:55 UTC (see §A.4 result) | `vercel env list` |
 | Google OAuth (§A.5) | Done by the owner; the client ID and callback are confirmed only by the first production sign-in (§D) | owner |
 | Search Console verification file | Integrated (`frontend/public/google05f0b85c667049b9.html`); *Verify* after the production deployment | §A.5, §D |
-| Browser acceptance tests on staging | Partly done; remaining list in §E | TESTING.md |
+| Browser acceptance tests on staging | Automated UI audit 72/72 (TESTING.md). Steps needing Google sign-in, an authenticator or Drive: **owner, §E** | TESTING.md |
 
 **Branch rule:** `main` follows `security/vercel-migration` by fast-forward only
 (`git push origin security/vercel-migration:main`; no merge, no force). While the current Ignored
@@ -263,8 +266,12 @@ only. At the gate, `main` is fast-forwarded to the approved commit (no merge com
    that is built with the **Production** variables but not assigned to `shamirsecurity.vercel.app`.
    Never promote a deployment that was built before A.4.
 3. Verify the staged deployment: `npx vercel@latest curl /api/health --deployment <url>` →
-   `config_ok: true`; `/healthz` → `OK`; the Google sign-in redirect uses the production client and
-   `https://shamirsecurity.vercel.app/api/google/callback`.
+   `config_ok: true`; `/healthz` → `OK`; the deployment's `regions` is `["bom1"]`; the Google sign-in
+   redirect uses the production client (project number `860023536683`) and
+   `https://shamirsecurity.vercel.app/api/google/callback`. Reading the redirect needs one
+   `/api/register/init` call with a throwaway username: it writes one `pending_registrations` row in
+   production (no account, no Drive file; scrubbed after an hour) and is part of the deployment approval.
+   A database error here (e.g. `RATE_LIMITER_UNAVAILABLE`) stops the release.
 4. `npx vercel@latest promote <url>`; then set A.6 to the release command if it was held.
 5. Run §D. Turn on GitHub branch protection for `main` afterwards (requires a PR and the `backend`
    and `frontend` checks; doing it earlier would block the fast-forward).
