@@ -35,6 +35,14 @@ def test_vercel_config_routes_api_to_python_and_spa_fallback():
     assert "env" not in cfg and "build" not in cfg      # no secrets in vercel.json
 
 
+def test_vercel_functions_run_next_to_the_database():
+    # Both Supabase projects are in ap-south-1. From Vercel's default region (iad1) the
+    # Supabase edge answered 526 on 2026-12-16, so every request failed closed; bom1 works.
+    # Exactly one region: the Hobby plan allows one, and more would add cost.
+    cfg = json.loads(read("vercel.json"))
+    assert cfg["regions"] == ["bom1"]
+
+
 def test_vercel_entrypoint_exports_flask_app():
     code = ("import sys,runpy; g=runpy.run_path(sys.argv[1]); "
             "from flask import Flask; assert isinstance(g['app'], Flask); print('ok')")
