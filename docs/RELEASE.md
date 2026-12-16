@@ -20,7 +20,7 @@ production deployment approval (§C).
 | Data encrypted with a `DATA_ENCRYPTION_KEY` | **0 rows**: fresh `JWT_SECRET` / `DATA_ENCRYPTION_KEY` may be generated | §A.1 result |
 | `003_legacy_secret_cleanup.sql` | **Not run.** Needs affected-user remediation, a verified backup and separate approval | §F |
 | `main` / `security/vercel-migration` | Synchronized at `15aa4da` (fast-forward only). Since `928464c`: documentation, the Search Console file, `semver` 6.3.2 (build-time), and `regions: ["bom1"]` | `git log` |
-| Function region | **`bom1`** (Mumbai), next to both Supabase projects (ap-south-1). From the default `iad1` every Supabase call got Cloudflare 526 and the backend failed closed | TESTING.md |
+| Function region | **`bom1`** (Mumbai), next to both Supabase projects (staging ap-south-1; production inferred from its address, to be confirmed). From the default `iad1` every Supabase call got Cloudflare 526 and the backend failed closed | TESTING.md |
 | Staging deployment | `dpl_BoBiBDCU…` (`15aa4da`, `bom1`) on the branch URL `shamirsecurity-git-secur-27df4b-…`; staging client, callback and database confirmed. Previous target `dpl_GaBEAi6…` (`d925227`) kept | TESTING.md |
 | GitHub CI | Green on every release-branch commit | GitHub Actions |
 | Public domain | Still serves the **previous** application (`/api/health` → 404). `main` pushes are *"Canceled by Ignored Build Step"* | HTTP check and GitHub commit status |
@@ -30,6 +30,7 @@ production deployment approval (§C).
 | Production env vars (§A.4) | **Done and verified 2026-12-16** (see §A.4 result): exactly the six required, all Production-only; nine obsolete ones removed | `vercel env list` |
 | Preview env vars | Six, all scoped to `security/vercel-migration`, staging values; not changed by this step. Note: Preview `JWT_SECRET`/`DATA_ENCRYPTION_KEY` were replaced on 2026-12-15 19:54–19:55 UTC (see §A.4 result) | `vercel env list` |
 | Google OAuth (§A.5) | Done by the owner; the client ID and callback are confirmed only by the first production sign-in (§D) | owner |
+| Supabase legacy API keys | **Deadline:** Supabase ends the legacy `anon`/`service_role` keys at the end of 2026. Create the new keys, set Production (and Preview) `SUPABASE_SERVICE_ROLE_KEY` to the new `sb_secret_…` key (the app accepts it), then *disable the legacy keys*. That also invalidates the anon key in Git history and the possibly exposed server key (CONTAINMENT Step 4). Owner decision; not done | Supabase docs: *Migrating to publishable and secret API keys* |
 | Search Console verification file | Integrated (`frontend/public/google05f0b85c667049b9.html`); *Verify* after the production deployment | §A.5, §D |
 | Browser acceptance tests on staging | Automated UI audit 72/72 (TESTING.md). Steps needing Google sign-in, an authenticator or Drive: **owner, §E** | TESTING.md |
 
