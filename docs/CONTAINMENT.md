@@ -146,6 +146,12 @@ Each numbered step needs the owner's explicit approval.
 
 ## Step 3: treat existing secrets as compromised (after containment)
 
+**Superseded on 2026-12-18 for this project.** The owner chose to remove the pre-containment vaults
+instead of migrating them ([RELEASE.md](RELEASE.md) §F), and the application now refuses any such
+vault ([SECURITY.md](SECURITY.md), "Legacy vaults: one rule"). The repair, the `key_check` backfill
+and `003` are therefore not needed. What still holds from the text below: the old data is
+compromised for good, and passwords that were stored in those vaults must be changed at the services.
+
 Locking the database doesn't undo a past read. If exposure was live:
 - **Assume every existing user's golden key, share1, share2 and TOTP secret is known.**
 - Re-issuing a local share (recovery) is **not** revocation. The patched app has
@@ -162,6 +168,9 @@ Locking the database doesn't undo a past read. If exposure was live:
 - Use Query C (Logs Explorer) to estimate whether data was actually taken.
 
 ## Step 4: key rotation (separate approval, independent of Render)
+
+**Status 2026-12-18: deferred by the owner, UNRESOLVED.** A previously exposed or shared privileged
+key keeps full access to the database until it is replaced; removing old vaults does not change that.
 
 Render never receives the elevated key, so rotation doesn't wait for Render's retirement.
 - After 002, the public anon key grants nothing on app data. To rotate the **legacy JWT

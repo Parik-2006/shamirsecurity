@@ -4,12 +4,12 @@ The single ordered runbook for taking the patched application live on
 `https://shamirsecurity.vercel.app`. Background: [DEPLOYMENT.md](DEPLOYMENT.md),
 [SECURITY.md](SECURITY.md), [CONTAINMENT.md](CONTAINMENT.md), test evidence: [TESTING.md](TESTING.md).
 
-## 0. Current status (2026-12-17)
+## 0. Current status (2026-12-18)
 
-**The new application is NOT live in production.** Deployed code under test on staging: `15aa4da`
-(later commits change documentation, the offline audit script and its tests, not the app). Automated
-testing and the staging deployment are done; next: the owner's staging browser tests (§E), then the
-production deployment approval (§C).
+**The new application is NOT live in production.** The application changed on 2026-12-18 (it refuses
+pre-containment vaults, and a one-time-code defect is fixed), so earlier staging browser results do not count for the
+release. Next: the owner's approval of the legacy-vault removal (§F), the staging browser tests (§E),
+then the production deployment approval (§C).
 
 | Item | Status | Evidence |
 |---|---|---|
@@ -19,9 +19,9 @@ production deployment approval (§C).
 | RLS / permission lockdown | **Verified PASS** (all 12 checks) | §A.1 result |
 | Production backup + isolated restore test | **PASS** (backup `20261215-193909Z`, POST-MIGRATION-001). The earlier attempt `20261215-183758Z` failed only because of a tool defect, now fixed; both are kept | §A.1 result |
 | Data encrypted with a `DATA_ENCRYPTION_KEY` | **0 rows**: fresh `JWT_SECRET` / `DATA_ENCRYPTION_KEY` may be generated | §A.1 result |
-| `003_legacy_secret_cleanup.sql` | **Not run on production.** Rehearsed on the real backup 2026-12-17: PASS (§F.2). Needs the repair, affected-user remediation, a fresh verified backup and separate approval | §F |
+| `003_legacy_secret_cleanup.sql` | **Not needed, do not run.** After the removal in §F nothing is left for it to change (rehearsed) | §F |
+| Removal of the six legacy vaults | **Rehearsed PASS (28/28), NOT executed.** Waits for the owner's explicit approval | §F |
 | Production database audit | **PASS** 2026-12-17, read-only: all 6 tables (count + md5 + RLS) and the whole `public` schema, grants and functions are identical to backup `20261215-193909Z`; 11/11 permission checks; no orphaned or malformed rows | §F.2 |
-| Legacy vault audit | 2026-12-17: 4 of 6 vaults (every vault that has entries) need the share2 repair; 2 are empty and cannot be opened with their current share. **No vault with entries passes the new app's Drive recovery until the repair** | §F.2 |
 | `main` / `security/vercel-migration` | Both at `e16db3b` on 2026-12-17; later commits go to `security/vercel-migration` only until the gate (§B). Since `928464c`: documentation, the Search Console file, `semver` 6.3.2 (build-time), and `regions: ["bom1"]` | `git log` |
 | Function region | **`bom1`** (Mumbai), next to both Supabase projects (staging ap-south-1; production confirmed by its pooler host, 2026-12-17); set per deployment by `vercel.json`, the project default is still `iad1`). From the default `iad1` every Supabase call got Cloudflare 526 and the backend failed closed | TESTING.md |
 | Staging deployment | `dpl_BoBiBDCU…` (`15aa4da`, `bom1`) on the branch URL `shamirsecurity-git-secur-27df4b-…`; staging client, callback and database confirmed. Previous target `dpl_GaBEAi6…` (`d925227`) kept | TESTING.md |
@@ -251,7 +251,8 @@ Every row must be PASS, with evidence, before the owner's explicit approval.
 | Every Render service suspended, auto-deploy off | HTTP 503 `suspend-by-user` on all four |
 | OAuth A.5 done (redirect URIs, branding, published) | console |
 | Ignored Build Step: currently `exit 0` (all Git builds skipped); production is staged with the CLI (§C), so A.6 can stay as is | `vercel api` |
-| **Legacy-vault protection (found 2026-12-17): OPEN, blocks the release.** Vaults that existed before the containment need stronger protection than the app gives them today. Details are in the owner's private checklist | owner decision, then re-test |
+| Legacy-vault protection, code: pre-containment vaults refused everywhere | **PASS** 2026-12-18, `test_legacy_takeover.py` |
+| Legacy-vault removal executed on production and verified (§F) | OPEN: owner approval |
 | Staging browser tests §E done | owner confirmation |
 | Backend + frontend regression green on the exact commit; GitHub CI green | TESTING.md, Actions |
 | `main` and `security/vercel-migration` point to the same approved commit | `git rev-parse` |
@@ -307,8 +308,7 @@ Owner (browser, one throwaway account `svtest-YYYYMMDD-1`, created only with app
 - [ ] Unlock + TOTP enrolment (Google step-up) → add, view, copy, edit, delete an entry
 - [ ] Same TOTP code twice → refused
 - [ ] Recovery → new file works; *Sign out everywhere* ends a second tab's session
-- [ ] **After the production repair (§F.1):** one existing (legacy) vault: unlock with its old `local_share.enc` (read-only check). Before the repair this fails with `KEY_MISMATCH`, which is expected
-- [ ] Existing data intact: counts from §A.1 unchanged except the throwaway account
+- [ ] Run Query B: only the test account's rows exist
 
 Then watch runtime logs for 48 h: 5xx, `redirect_uri_mismatch`, 429/503 spikes.
 
@@ -341,55 +341,54 @@ pass (TESTING.md); these confirm the real Google/Drive/authenticator path.
 After a few stable days, delete production deployments older than the release (incl. `i5fe9jwf1`)
 so they can never be promoted. *(approval)*
 
-### F.1 Legacy audit, repair and the rehearsal of 003 (local tools, Git-ignored, in `backups\tools\`)
+### F.1 Removal of the pre-containment vaults
 
-1. `rehearse.py` restores a verified encrypted backup into an isolated local PostgreSQL (data in RAM, no
-   outside network), then runs the audit, the share2 repair, the `key_check` backfill and 003 there, and
-   checks that kept data is unchanged and every proven vault still opens. It needs only the backup
-   passphrase, never production access. `--self-test` uses synthetic data.
-2. `legacy-audit-production.ps1` runs the same audit against production: read-only, or with `-Apply`
-   (separate approval) the repair and backfill.
-3. `backup-post-001.ps1 -Stage pre-migration-003` takes the fresh backup once the release has changed the
-   counts; the full restore comparison stays mandatory.
+Decision (owner, 2026-12-17): the six vaults created before the containment are removed instead of
+repaired or migrated. The application refuses such vaults anyway (SECURITY.md, "Legacy vaults: one
+rule"); the removal takes their compromised rows out of the database as well.
 
-The audit acts on a stored legacy key only if it decrypts every entry and no verifier contradicts it.
-Before 2026-12-17 it did not check this: run after an owner had rotated their key, `--repair-rotated`
-would have put share2 back on the old key and locked them out. There is no record of a write-mode run;
-`vault_accounts` was still empty in the 2026-12-15 backup.
-
-### F.2 Audit and rehearsal result (2026-12-17)
-
-Tools (local, Git-ignored): `audit-and-rehearse.ps1` runs `production_audit.py` (one `READ ONLY` transaction that
-ends in `ROLLBACK`, HTTP limited to GET) and then `rehearse.py`; `repair_diagnosis.py` reads only the backup.
-
-| Step, on the isolated restore of `20261215-193909Z` | Result |
+| Scope: production, database rows only | Rows |
 |---|---|
-| Checksum, decryption, dump hash, restore | all match the manifest; the run stops if they do not |
-| 003 without the approval date / before the backfill | refused, nothing changed |
-| share2 repair + `key_check` backfill | 4 `shares.share_data` values changed, 4 `vault_accounts` rows added, nothing else; a second run repairs nothing |
-| Vaults that open with the original file and with the Drive share | 0 of 4 before, 4 of 4 after; all 9 entries decrypt |
-| 003 with a forced error before `COMMIT` | rolled back completely |
-| 003 | 13 `pending_registrations` and 5 `recovery_sessions` rows deleted; shares, entries, TOTP, `vault_accounts`, schema and grants unchanged; a second run changes nothing |
-| `anon` / `authenticated` over HTTP (28 calls), before and after | all refused, `42501` |
-| Restore of the backup after 003 | identical to the manifest |
-| Vaults whose owner rotated the key (simulated, 4) | `KEY_ROTATED`; repair and backfill write nothing |
+| `shares`: 6 server shares + 9 encrypted entries | 15 |
+| `pending_registrations` | 13 |
+| `recovery_sessions` | 5 |
+| `totp_secrets` | 4 |
+| **Total** | **37** |
 
-**Cause of the mismatches:** each was made by a completed recovery in the old app, which replaced share2 but
-not the Drive share. The share read from Drive during those recoveries equals the original, so after the
-repair both the original file and Drive recovery work (computed from the stored shares; no real Drive was contacted). **Limit of the repair:** it retires the newer file the
-old recovery handed out. From `003188a` on, that file had a hidden random password and was already unusable.
-Before it, the user chose the password, so one such file may work today; that owner is told to use the
-original file or Drive recovery.
+Every row of those four tables belongs to the six vaults, so they end up empty. Not touched: tables,
+columns, functions, RLS and grants, `vault_accounts` and `sv_rate_limits` (already empty), Storage (one
+0-byte folder placeholder), Google Drive files, backups, staging.
 
-**Order:** release, then repair and backfill (approval), then the legacy-vault check in §D, then user
-notification, fresh backup, 003. After 003 the repair is only possible from the backup. Run `rehearse.py` again on
-that fresh backup first: it will also hold rows written by the new app, which this rehearsal did not cover.
+Tools (local, Git-ignored, `backups\tools\`): `legacy-cleanup.sql` is one transaction without
+`TRUNCATE`, `DROP` or any DDL. It refuses, changing nothing, unless the date was approved, all six
+tables are byte for byte what the verified backup holds, and every count matches. `legacy_cleanup.py`
+runs that file in a self-test, in the rehearsal and in production; production mode refuses to start
+without a PASS rehearsal of the same file (sha256 `8cbc5dbd…`) on the same backup.
 
-**What "identical to the backup" proves:** nothing changed since 2026-12-15. Integrity before the containment
-(2026-12-10) cannot be proven, because the anon key could write then.
+| Rehearsal 2026-12-17 19:13 UTC on backup `20261217-190808Z` | Result |
+|---|---|
+| Restore | identical to the manifest; every row belongs to one of the six vaults |
+| Real application, all legacy rows still present, attacker with all leaked keys, shares and codes | every attempt refused |
+| 11 refusals: no or old approval, each wrong count, changed value, added row, error before `COMMIT` | all refused, nothing changed |
+| Removal next to a current vault | the current vault's rows are unchanged and it still opens |
+| Removal as in production | exactly 15 / 13 / 5 / 4 rows; structure, functions and permissions identical; a repeat is refused |
+| Afterwards | the 28 `anon`/`authenticated` calls refused; rate limiter works; a new account registers, enrols and unlocks; all six old names can be registered again and get independent keys; the leaked material opens none of them |
+| Restoring the backup | brings back the exact original state |
 
-`003_legacy_secret_cleanup.sql` runs only after: the release is live, the affected-user
-remediation (CONTAINMENT Step 3) is under way, a fresh verified backup exists, and a separate approval.
+**Status: not executed on production.** Order: explicit owner approval, `legacy_cleanup.py execute`
+(it checks production against the backup first, and verifies the result in a read-only transaction),
+then record the result here.
+
+**Migration 003 is superseded.** After the removal its impact query reports 0 for every item. The share2
+repair, the `key_check` backfill and the affected-user notification are cancelled with it, provided the
+owner confirms that all six vaults are their own test accounts.
+
+### F.2 Earlier results (2026-12-17)
+
+A read-only production audit and a rehearsal of the share2 repair and 003 both passed. They are
+superseded by F.1; details are in the Git history of this file (`550d058`). Identity with a backup
+proves that nothing changed since that backup; integrity before the containment (2026-12-10) cannot be
+proven, because the anon key could write then.
 
 ## G. Render retirement (after 7 stable days; each step a separate approval)
 

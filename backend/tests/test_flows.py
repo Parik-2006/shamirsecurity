@@ -1,7 +1,7 @@
 """Integration tests: registration, unlock, TOTP enrolment, vault authorization."""
 import urllib.parse
 
-from conftest import (NONCE, current_code, enroll_totp, register, seed_legacy_user, unlock)
+from conftest import (NONCE, current_code, enroll_totp, register, seed_vault, unlock)
 import app as svapp
 
 
@@ -106,52 +106,33 @@ def test_new_user_unlock_with_totp_enrolment_then_vault_roundtrip(client, google
         [{"service": "mail", "username": "a", "password": "s3cret"}]
 
 
-def test_existing_legacy_user_unlocks_with_existing_file_and_totp(client, fake_db, legacy, clock):
+def test_v1_share_file_still_opens_its_vault(client, fake_db, legacy, clock):
     v = legacy["vaults"][2]
-    seed_legacy_user(fake_db, v, "legacy2", totp_secret="JBSWY3DPEHPK3PXP")
+    seed_vault(fake_db, v, "legacy2", totp_secret="JBSWY3DPEHPK3PXP")
     r = unlock(client, "legacy2", v["password"], v["local_share"], "JBSWY3DPEHPK3PXP")
     assert r.status_code == 200, r.get_json()
     assert r.get_json()["key_status"] == "verified"
     got = client.post("/api/get_passwords", json={},
                       headers={"Authorization": f"Bearer {r.get_json()['vault_token']}"}).get_json()
     assert sorted(p["password"] for p in got["passwords"]) == sorted(e["plain"] for e in v["entries"])
-    # verifier pinned only after real decryption succeeded
-    assert fake_db.rows("vault_accounts", username="legacy2")[0]["key_check"] == svapp.key_check_value(int(v["golden_key"]))
-
-
-def test_legacy_empty_vault_unlock_reports_empty_and_does_not_pin(client, fake_db, legacy):
-    v = legacy["vaults"][0]
-    assert v["entries"] == []
-    seed_legacy_user(fake_db, v, "legacy_empty", totp_secret="JBSWY3DPEHPK3PXP")
-    r = unlock(client, "legacy_empty", v["password"], v["local_share"], "JBSWY3DPEHPK3PXP")
-    assert r.status_code == 200 and r.get_json()["key_status"] == "empty"
-    # A session-state row is created, but the key verifier is NOT pinned for an empty vault.
-    assert [a.get("key_check") for a in fake_db.rows("vault_accounts", username="legacy_empty")] == [None]
-    g = client.post("/api/get_passwords", json={}, headers={"Authorization": f"Bearer {r.get_json()['vault_token']}"})
-    assert g.get_json() == {"status": "success", "passwords": [], "undecryptable": 0, "empty": True}
 
 
 def test_wrong_key_is_reported_not_shown_as_empty_vault(client, fake_db, legacy):
     a, b = legacy["vaults"][1], legacy["vaults"][2]
-    # share2 of one vault + entries of another = shares that reconstruct the wrong key
-    fake_db.table("shares").insert({"username": "mixed", "share_data": a["share2"]}).execute()
-    for e in b["entries"]:
-        fake_db.table("shares").insert({"username": "mixed", "encrypted_password": e["encrypted_password"],
-                                        "service_name": "x"}).execute()
-    fake_db.table("totp_secrets").insert({"username": "mixed", "secret": "JBSWY3DPEHPK3PXP"}).execute()
+    # a's share file against b's vault, whose share2 was replaced by a's: the wrong key
+    seed_vault(fake_db, b, "mixed", totp_secret="JBSWY3DPEHPK3PXP")
+    fake_db.rows("shares", username="mixed")[0]["share_data"] = a["share2"]
     r = unlock(client, "mixed", a["password"], a["local_share"], "JBSWY3DPEHPK3PXP")
     assert r.status_code == 409 and r.get_json()["code"] == "KEY_MISMATCH"
     tok = svapp.issue_vault_token("mixed", int(a["golden_key"]))
-    g = client.post("/api/get_passwords", json={}, headers={"Authorization": f"Bearer {tok}"})
-    assert g.status_code == 409 and g.get_json()["code"] == "KEY_MISMATCH"
-    w = client.post("/api/add_password", json={"service_name": "s", "password_to_save": "p"},
-                    headers={"Authorization": f"Bearer {tok}"})
-    assert w.status_code == 409
+    for path, body in (("/api/get_passwords", {}), ("/api/add_password", {"service_name": "s", "password_to_save": "p"})):
+        g = client.post(path, json=body, headers={"Authorization": f"Bearer {tok}"})
+        assert g.status_code == 401 and g.get_json()["code"] == "SESSION_REVOKED"
 
 
 def test_unlock_rejects_wrong_password_and_unknown_user_identically(client, fake_db, legacy):
     v = legacy["vaults"][1]
-    seed_legacy_user(fake_db, v, "known", totp_secret="JBSWY3DPEHPK3PXP")
+    seed_vault(fake_db, v, "known", totp_secret="JBSWY3DPEHPK3PXP")
     a = client.post("/api/unlock/verify-share", json={"username": "known", "password": "wrong-pw",
                                                      "local_share": v["local_share"]})
     b = client.post("/api/unlock/verify-share", json={"username": "nobody", "password": v["password"],
@@ -162,11 +143,11 @@ def test_unlock_rejects_wrong_password_and_unknown_user_identically(client, fake
 
 def test_totp_setup_flow_for_user_without_authenticator(client, google, fake_db, legacy, clock):
     v = legacy["vaults"][1]
-    seed_legacy_user(fake_db, v, "nototp")
+    seed_vault(fake_db, v, "nototp", google_sub="g-nototp")
     r = client.post("/api/unlock/verify-share", json={"username": "nototp", "password": v["password"],
                                                      "local_share": v["local_share"]})
     assert r.get_json()["totp_enrolled"] is False
-    secret, _ = enroll_totp(client, google, "nototp", v["password"], v["local_share"], sub="g-nototp", share1=v["share1"])
+    secret, _ = enroll_totp(client, google, "nototp", v["password"], v["local_share"], sub="g-nototp")
     row = fake_db.rows("totp_secrets", username="nototp")[0]
     assert row["confirmed"] is True
     assert row["secret"].startswith(svapp.TOTP_ENC_PREFIX) and secret not in row["secret"]
@@ -202,7 +183,7 @@ def test_vault_token_expires(client, google, clock):
 
 def test_share_token_cannot_be_used_as_vault_token_and_vice_versa(client, google, fake_db, legacy):
     v = legacy["vaults"][1]
-    seed_legacy_user(fake_db, v, "legacy1", totp_secret="JBSWY3DPEHPK3PXP")
+    seed_vault(fake_db, v, "legacy1", totp_secret="JBSWY3DPEHPK3PXP")
     st = client.post("/api/unlock/verify-share", json={"username": "legacy1", "password": v["password"],
                                                       "local_share": v["local_share"]}).get_json()["session_token"]
     assert client.post("/api/get_passwords", json={}, headers={"Authorization": f"Bearer {st}"}).status_code == 401

@@ -1,6 +1,6 @@
 # Test evidence
 
-Last full run: 2026-12-17 (176 backend, 11 frontend; application code unchanged since `15aa4da`). CI runs the same backend and frontend suites on every push to
+Last full run: 2026-12-18 (208 backend, 11 frontend), on the code that refuses pre-containment vaults. CI runs the same backend and frontend suites on every push to
 `main` and `security/vercel-migration` (`.github/workflows/ci.yml`).
 
 ## How each kind of test reaches the system
@@ -9,7 +9,7 @@ Last full run: 2026-12-17 (176 backend, 11 frontend; application code unchanged 
 |---|---|---|
 | **Real PostgreSQL** (`test_migrations_pg.py`) | A local PostgreSQL server (`pgserver`), the actual migration files, `sv_rotate_vault`, `sv_rate_limit_hit`, RLS and grants | Supabase's hosted services (a small role/schema stub stands in for them) |
 | **Application flows** (all other backend tests) | The real Flask app, cryptography, Shamir math, token handling, authorization and rate-limit logic | Supabase (`FakeSupabase`, in memory) and Google OAuth/Drive (`FakeGoogle`) |
-| **Legacy compatibility** | Fixtures produced by the unmodified old code (commit `003188a`): v1 `local_share.enc`, legacy rows | — |
+| **Legacy data** | Fixtures produced by the unmodified old code (commit `003188a`): v1 `local_share.enc` still parses; legacy rows are refused | — |
 | **Frontend unit** (Vitest + Testing Library) | React components in jsdom | Browser layout, network |
 | **Responsive / layout** (headless Chrome, local scripts) | Real Chrome rendering of the built UI at fixed viewports | Backend (static UI states) |
 | **Staging preview** (protected Vercel deployment) | Vercel, the Flask function, the staging Supabase project, the staging Google OAuth client | Production data (never used) |
@@ -18,6 +18,12 @@ Last full run: 2026-12-17 (176 backend, 11 frontend; application code unchanged 
 
 | Suite | Result |
 |---|---|
+| Backend `pytest`, 2026-12-18, hardened application | **208 passed**, 0 failed, 0 skipped |
+| — `test_legacy_takeover` (new, 34 cases) | an attacker with the complete exposed rows: unlock, authenticator setup, recovery, rotation, forged tokens, old pending and recovery rows; before and after removal; reused usernames. Run against the previous `app.py`, 26 of the 34 fail, so they do detect the weakness |
+| Frontend, ESLint, build, `npm audit`, `pip-audit`, secret scan, 2026-12-18 | 11 passed; 0 problems; OK; 0 vulnerabilities; none; no secrets (one false positive outside the baseline: the character set of an animation in `DownloadShare.jsx`) |
+| **Fresh production backup**, 2026-12-17 19:08 UTC (`pre-legacy-cleanup/20261217-190808Z`) | **PASS**: 11/11 permission checks, 6 vaults / 9 entries / 13 / 5 / 4, Storage included, isolated restore identical; every table identical to the backup of 2026-12-15 |
+| **Cleanup rehearsal on that backup**, 2026-12-17 19:13 UTC (isolated PostgreSQL 17 + PostgREST, the real application, simulated Google) | **PASS, 28/28**: RELEASE.md §F |
+| Defect found by the rehearsal | `verify_totp` used an `or=` filter on its update. PostgREST 12.2.3 returns no row for that although it stores the change, so every correct code was answered "already used". Fixed with a compare-and-set. Whether the hosted version is affected is unknown; the in-memory fake hid it |
 | Backend `pytest`, 2026-12-17, after the audit-script fix | **176 passed**, 0 failed, 0 skipped (172 before the 4 new audit tests) |
 | Frontend, ESLint, build, `npm audit`, `pip-audit`, secret scan, 2026-12-17 | 11 passed; 0 problems; OK; 0 vulnerabilities; none; no new findings |
 | Rehearsal tool self-test, 2026-12-17 (real PostgreSQL 17 + PostgREST, synthetic legacy vaults) | restore fingerprints match; 1 vault repaired, an owner-rotated vault left alone, 003 applied, kept data unchanged, repaired vaults still open. Extended the same day: stops on a bad restore, blocks any non-local HTTP, and adds refusal, forced-failure, restore-after-003 and owner-rotated-vault checks: PASS |
@@ -27,7 +33,7 @@ Last full run: 2026-12-17 (176 backend, 11 frontend; application code unchanged 
 | Staging health, 2026-12-17 (`dpl_BoBiBDCU…`) | READY, `bom1`; `/healthz` OK; `/api/health` `config_ok: true`; anonymous access redirected to the Vercel login |
 | Backend `pytest` (release candidate `15aa4da`, 2026-12-16, user-level Render-era variables removed from the environment) | **172 passed**, 0 failed, 0 skipped |
 | — `test_security_regressions` (S1–S17 incl. TOTP replay/oracle (S10) and Google-account binding (S8), every route's authorization, IDOR, share2 never deletable) | 57 |
-| — `test_flows` (registration incl. concurrent same name, unlock with TOTP enrolment, legacy unlock, wrong key, token binding/expiry) | 17 |
+| — `test_flows` (registration incl. concurrent same name, unlock with TOTP enrolment, v1 share file, wrong key, token binding/expiry) | 17 |
 | — `test_registration_failures` (Drive disabled, quota, scope, DB failure) | 17 |
 | — `test_phase3_controls` (sign-out-everywhere, fail-closed sessions, lockout resistance, step-up, rotation incl. concurrent add/edit and the owner's Google account) | 15 |
 | — `test_recovery` (legacy and empty vaults, repeated recovery, duplicate Drive files, attempt limit, callback replay) | 14 |

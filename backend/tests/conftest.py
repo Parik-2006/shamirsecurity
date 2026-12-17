@@ -91,17 +91,7 @@ class Query:
         assert v == "null"
         return self._add(lambda r: r.get(c) is None)
 
-    def or_(self, expr):
-        preds = []
-        for part in expr.split(","):
-            col, op, val = part.split(".", 2)
-            if op == "is" and val == "null":
-                preds.append(lambda r, c=col: r.get(c) is None)
-            elif op == "lt":
-                preds.append(lambda r, c=col, v=int(val): r.get(c) is not None and r.get(c) < v)
-            else:
-                raise NotImplementedError(part)
-        return self._add(lambda r: any(p(r) for p in preds))
+    # No or_() on purpose: PostgREST 12 re-applies it to updated rows (see app.verify_totp).
 
     def order(self, *_a, **_k):
         return self
@@ -334,6 +324,18 @@ def seed_legacy_user(db, v, username, totp_secret=None, google_sub=None, with_en
         db.table("vault_accounts").insert({"username": username, "google_sub": google_sub}).execute()
 
 
+def seed_vault(db, v, username, totp_secret=None, google_sub="g-owner", with_entries=True):
+    """Insert a vault as the CURRENT code stores it: verifier + Google binding, encrypted and
+    confirmed authenticator. (The fixture's share file is in the old v1 format, still readable.)"""
+    seed_legacy_user(db, v, username, with_entries=with_entries)
+    db.table("vault_accounts").insert({"username": username, "google_sub": google_sub, "session_epoch": 0,
+                                       "key_check": svapp.key_check_value(int(v["golden_key"]))}).execute()
+    if totp_secret:
+        enc = svapp.TOTP_ENC_PREFIX + svapp._data_fernet().encrypt(totp_secret.encode()).decode()
+        db.table("totp_secrets").insert({"username": username, "secret": enc, "confirmed": True,
+                                         "last_used_step": None, "created_at": time.time()}).execute()
+
+
 def register(client, google, username="alice01", password="correct horse 1", sub="google-sub-alice"):
     google.next_sub = sub
     r = client.post("/api/register/init", json={"username": username, "password": password, "nonce": NONCE})
@@ -365,11 +367,8 @@ def stepup(client, google, path, body, sub, headers=None):
     return sid, cb
 
 
-def enroll_totp(client, google, username, password, local_share, sub="google-sub-alice", share1=None):
-    """Full enrolment: share check -> Google step-up -> secret -> first code confirms.
-    For an unbound legacy vault pass share1: it is placed in that Google account's Drive."""
-    if share1:
-        google.put_file(sub, username, share1)
+def enroll_totp(client, google, username, password, local_share, sub="google-sub-alice"):
+    """Full enrolment: share check -> Google step-up -> secret -> first code confirms."""
     r = client.post("/api/unlock/verify-share", json={"username": username, "password": password,
                                                      "local_share": local_share})
     assert r.status_code == 200, r.get_json()

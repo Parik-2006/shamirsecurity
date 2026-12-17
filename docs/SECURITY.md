@@ -1,10 +1,10 @@
 # ShamirSecurity: security model and remediation record
 
-Status (2026-12-15): every finding below is fixed in the release commit and covered by the
+Status (2026-12-18): every finding below is fixed on the release branch and covered by the
 automated suite ([TESTING.md](TESTING.md)). The fixes protect users only once the release is
-live in production ([RELEASE.md](RELEASE.md)). Open, separately approved items: per-user
-remediation of pre-containment vaults and `003` ([CONTAINMENT.md](CONTAINMENT.md) Step 3),
-and rotation of the legacy Supabase JWT keys (Step 4; the old anon key is in Git history).
+live in production ([RELEASE.md](RELEASE.md)). Open, separately approved items: removal of the
+pre-containment vaults ([RELEASE.md](RELEASE.md) §F) and rotation of the Supabase server and
+legacy JWT keys ([CONTAINMENT.md](CONTAINMENT.md) Step 4), which is **unresolved**.
 
 ## Architecture (after remediation)
 
@@ -42,7 +42,26 @@ if the database is unreachable. The epoch is bumped, which invalidates every ear
 - issuing a new authenticator secret
 - key rotation
 
-Legacy vaults get a `vault_accounts` row (with `key_check` NULL) the first time a token is issued.
+A vault token also carries the vault's key, which must match the stored verifier on every request:
+a token of a removed vault is useless against a new vault registered under the same name.
+
+## Legacy vaults: one rule
+
+Keys, shares and authenticator secrets of every vault created before the containment
+(2026-12-10) were publicly readable, so **knowing them proves nothing**. The application works only
+with an *active account* (`get_active_account`): a `vault_accounts` row with a key verifier **and**
+a Google binding. Only registration writes that row, after a verified Google sign-in.
+
+- A vault without it is refused by unlock, authenticator setup, recovery, rotation and every vault
+  API, with the same answer an unknown username gets. Nothing a request can do binds, verifies or
+  upgrades it; a share1 in somebody's Drive is not proof of ownership.
+- An authenticator row without the `confirmed` flag, or a plaintext secret, never counts.
+- Recovery and authenticator setup check the account again when they finish, so a flow started
+  before a vault was removed cannot complete against nothing, or against a new namesake.
+- `test_legacy_takeover.py` plays an attacker who holds the complete exposed rows: first with those
+  rows still in the database, then after their removal, then against a new vault with the same name.
+
+There is no migration path for a legacy vault: it is removed, and its owner registers again.
 
 ## Findings S1–S17: what changed
 
@@ -52,7 +71,7 @@ Legacy vaults get a `vault_accounts` row (with `key_check` NULL) the first time 
 | S2 | Plaintext golden key stored in `pending_registrations`, returned by `/api/register/complete` | Golden key and shares are never stored in plaintext. Server-side material is Fernet-encrypted with `DATA_ENCRYPTION_KEY` and wiped after the one-time hand-off. Endpoint removed. Legacy rows: audit + `003` | `test_S2_*` |
 | S3 | Registering an existing username deleted that user's vault | No delete path at all. Existing names → 409. `vault_accounts` primary key is the uniqueness lock. Share2 is written only after OAuth succeeds | `test_S3_*`, `test_concurrent_registration…` |
 | S4 | Recovery rotated only share2, used a hidden random password, broke later unlocks | Recovery **re-derives the original share3** from share1+share2 and encrypts it with a **user-chosen** password. Nothing server-side is rotated, so it's repeatable and the old file keeps working. Wrong keys are reported (`KEY_MISMATCH`), not shown as an empty vault | `test_recovery.py` |
-| S5 | `/api/totp/setup` returned/created any user's TOTP secret | Requires the share-verified token (password + file) **and** a Google step-up with the vault's bound account. A confirmed secret is never returned or replaced. Secrets are encrypted at rest. Legacy (possibly exposed) secrets can be re-enrolled by the owner through the same step-up | `test_S5_*`, `test_phase3_controls.py` |
+| S5 | `/api/totp/setup` returned/created any user's TOTP secret | Requires the share-verified token (password + file) **and** a Google step-up with the vault's bound account. A confirmed secret is never returned or replaced. Secrets are encrypted at rest. Legacy (exposed) secrets are never accepted | `test_S5_*`, `test_phase3_controls.py`, `test_legacy_takeover.py` |
 | S6 | Golden key in redirect URLs, localStorage, console | Redirects carry only a status code. Result collected by `POST /api/register/result` with a tab-held nonce. Legacy storage keys are purged on load | `test_S6_*` |
 | S7 | share3 readable in the JWT | Tokens are encrypted (Fernet), purpose-bound and time-limited | `test_S7_*` |
 | S8 | No binding between Google account and vault. Unescaped Drive query | Google `sub` stored at registration and required on recovery. `id_token` signature/audience verified. Query escaped | `test_S8_*` |
@@ -138,12 +157,9 @@ the suite until it's added to the table.
 
 Every enrolment needs password + local share **and** a Google step-up:
 - the first enrolment;
-- replacing an unconfirmed secret;
-- replacing a **legacy** secret, which was publicly readable and is presumed exposed.
+- replacing an unconfirmed secret.
 
-The Google account must be the vault's bound account (`google_sub`). A legacy vault with no
-binding must prove it instead: a share1 in that Drive must reconstruct, together with
-share2, the same key the password + file produced. The binding is then pinned. A thief
+The Google account must be the vault's bound account (`google_sub`). A thief
 with only the password and the file can therefore no longer attach their own
 authenticator. A confirmed secret is never replaced through the API.
 
@@ -164,10 +180,12 @@ password and the file can reach these limits.
 
 `vault_accounts.key_check = HMAC(Fernet key derived from K, const)`. It's a verifier, not the key.
 - New vaults get it at registration.
-- Legacy vaults get it only after a reconstructed key **decrypts a stored entry**, or when
-  the first entry is written. An unverified key is never pinned.
-- On every unlock/recovery a key is `verified`, `empty` (no entries, no verifier) or
-  `mismatch`. A mismatch is refused with `KEY_MISMATCH`, and no token or file is issued.
+- Nothing else writes it, except key rotation (in the same transaction as the new shares).
+- A key that does not match is refused with `KEY_MISMATCH`, and no token or file is issued.
+
+Single-use codes: `verify_totp` accepts a code by a compare-and-set on `last_used_step`. It must not
+use an `or=` filter on that update: PostgREST 12.2.3 (reproduced locally) re-applies it to the updated row and returns
+nothing, so a correct code would be stored as used **and** refused.
 
 ## Residual risks (accepted or pending)
 
@@ -177,9 +195,10 @@ password and the file can reach these limits.
   PKCE-bound to a verifier held only in the database, and the app has already redeemed it.
   Logs are visible only to project members and kept ~1 hour on Hobby. The app's own logs
   redact these parameters and no longer print Supabase request lines.
-- Existing users' secrets must be presumed exposed until containment and per-user
-  key rotation are done. Rotation needs each user's participation, because only they
-  hold the password, the file, the Google account and the TOTP.
+- What was read during the exposure stays readable with the old keys, whatever happens to the rows
+  now: passwords stored in a pre-containment vault must be changed at the services themselves.
+- The production Supabase server key and the legacy JWT keys have not been rotated (deferred by the
+  owner). **Unresolved:** a holder of a privileged key bypasses RLS and every rule in this document.
 - Vault tokens are bearer tokens (XSS in the SPA could use one) until they expire, the
   user signs out (Sign out revokes every session of the vault server-side), or they
   recover / rotate. If the sign-out request can't reach the server, the token stays
@@ -187,18 +206,12 @@ password and the file can reach these limits.
 - A narrow race: an `add_password` already authorized before a rotation commits could
   write one entry under the old key. The response then reports it as `undecryptable`.
   Rotation itself refuses if entries change while it runs.
-- A legacy user with an **empty** vault and no Google binding can be "recovered" by anyone
-  who controls the Google account holding their share1 file **and** their TOTP. That's the
-  same as before, but it's no longer escalatable through S3/S5.
 - The rate limiter keys on the client IP header Vercel provides (verify on the preview,
   DEPLOYMENT §4.5). Behind other proxies it would trust a spoofable header; the
   per-username ceiling still bounds that case.
 - TOTP can't be reset by the user once confirmed (lost phone means manual support).
   That's intended, but it's an operations task.
 - Google `id_token` verification fetches Google certs at runtime (network dependency).
-- **Until a legacy user re-enrols TOTP**, their old secret, presumed exposed, still
-  works as the second factor. Re-enrolment now needs the Google step-up. Operators can
-  see who hasn't re-enrolled: `select username from totp_secrets where confirmed is null`.
 - Locking a user out of the unlock share check still takes **30 distinct IPs** (10 tries
   per IP+user, 300 ceiling) for one 15-minute window. That is a deliberate trade-off
   against unbounded distributed guessing.

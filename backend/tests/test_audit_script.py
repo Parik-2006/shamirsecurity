@@ -70,7 +70,7 @@ def test_backfill_updates_row_created_by_session_tracking(population, monkeypatc
     """Legacy users get a vault_accounts row (key_check NULL) on their first unlock;
     the audit backfill must fill it in, not fail on a duplicate insert."""
     db, legacy = population
-    svapp.ensure_account("u_ok")
+    db.table("vault_accounts").insert({"username": "u_ok", "session_epoch": 0}).execute()
     assert db.rows("vault_accounts", username="u_ok")[0].get("key_check") is None
     import datetime as _dt
     monkeypatch.setenv("SV_AUDIT_APPROVED", _dt.date.today().isoformat())
@@ -93,7 +93,7 @@ def test_repair_never_touches_a_vault_whose_owner_rotated_the_key(fake_db, legac
     old, new = legacy["vaults"][1], legacy["vaults"][2]
     seed_legacy_user(fake_db, new, "u_new")                       # entries + share2 of the NEW key
     seed_pending(fake_db, old, "u_new")                           # legacy row of the OLD key
-    svapp.pin_key_check("u_new", int(new["golden_key"]))
+    audit.pin_key_check("u_new", int(new["golden_key"]))
     before = json.dumps(fake_db.tables, sort_keys=True, default=str)
     assert audit.audit()["u_new"]["status"] == "KEY_ROTATED"
     _approve(monkeypatch)

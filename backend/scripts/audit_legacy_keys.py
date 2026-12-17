@@ -42,6 +42,7 @@ import datetime
 import json
 import os
 import sys
+import time
 from collections import defaultdict
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
@@ -143,11 +144,23 @@ def _approved():
     return os.environ.get("SV_AUDIT_APPROVED") == datetime.date.today().isoformat()
 
 
+def pin_key_check(username, golden_int):
+    """Store the key verifier of a vault whose entries this key opens. It does not bind a Google
+    account, so the application still refuses the vault (app.get_active_account)."""
+    db, kc, now = svapp.db(), svapp.key_check_value(golden_int), time.time()
+    acct = svapp.get_account(username)
+    if acct is None:
+        db.table("vault_accounts").insert({"username": username, "key_check": kc, "created_at": now,
+                                           "updated_at": now}).execute()
+    elif not acct.get("key_check"):
+        db.table("vault_accounts").update({"key_check": kc, "updated_at": now}).eq("username", username).execute()
+
+
 def backfill_key_check(report):
     n = 0
     for user, r in report.items():
         if r["status"] in ("OK", "RE_REGISTERED", "ROTATED_REPAIRABLE") and r["_proven"]:
-            svapp.pin_key_check(user, r["_k"])
+            pin_key_check(user, r["_k"])
             n += 1
     return n
 

@@ -95,9 +95,7 @@ export default function NormalUnlockFlow({ username, password, onUnlock, onBack,
         setStep(1);
         setInfo(!data.totp_enrolled
           ? 'Share verified ✓ — No authenticator is enrolled yet: use "Need to setup QR code?" below (you will confirm with Google).'
-          : data.totp_legacy
-            ? 'Share verified ✓ — Security update: please re-enrol your authenticator with "Need to setup QR code?" below (your old QR code may have been exposed; you will confirm with Google).'
-            : 'Share verified ✓ — Enter your Google Authenticator code.');
+          : 'Share verified ✓ — Enter your Google Authenticator code.');
       } else {
         // Only a server rejection of the file/password marks the file as not accepted;
         // rate limits and network problems are shown as plain errors.

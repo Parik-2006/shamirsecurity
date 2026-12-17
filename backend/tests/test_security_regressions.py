@@ -8,7 +8,7 @@ import urllib.parse
 import pytest
 
 from conftest import (ANON_KEY, NONCE, REPO, SERVICE_KEY, current_code, enroll_totp, register,
-                      seed_legacy_user, unlock)
+                      seed_legacy_user, seed_vault, unlock)
 import app as svapp
 
 TOTP = "JBSWY3DPEHPK3PXP"
@@ -127,7 +127,7 @@ def test_S4_recovery_never_rotates_or_writes_shares():
 
 # S5 — /api/totp/setup returned secrets without auth ------------------------------
 def test_S5_totp_setup_requires_share_verified_session(client, fake_db, legacy):
-    seed_legacy_user(fake_db, legacy["vaults"][1], "erin01", totp_secret=TOTP)
+    seed_vault(fake_db, legacy["vaults"][1], "erin01", totp_secret=TOTP)
     r = client.post("/api/totp/setup", json={"username": "erin01"})
     assert r.status_code == 400
     r = client.post("/api/totp/setup", json={"session_token": "forged"})
@@ -137,21 +137,12 @@ def test_S5_totp_setup_requires_share_verified_session(client, fake_db, legacy):
 
 def test_S5_confirmed_secret_is_never_returned_or_replaced(client, google, fake_db, legacy, clock):
     v = legacy["vaults"][1]
-    seed_legacy_user(fake_db, v, "frank01")
-    secret, _ = enroll_totp(client, google, "frank01", v["password"], v["local_share"], sub="g-frank01", share1=v["share1"])
+    seed_vault(fake_db, v, "frank01", google_sub="g-frank01")
+    secret, _ = enroll_totp(client, google, "frank01", v["password"], v["local_share"], sub="g-frank01")
     tok = client.post("/api/unlock/verify-share", json={"username": "frank01", "password": v["password"],
                                                        "local_share": v["local_share"]}).get_json()["session_token"]
     r = client.post("/api/totp/setup", json={"session_token": tok, "nonce": NONCE})
     assert r.status_code == 409 and secret not in r.get_data(as_text=True)
-
-
-def test_S5_legacy_possibly_exposed_secret_can_be_reenrolled_by_owner(client, google, fake_db, legacy, clock):
-    v = legacy["vaults"][1]
-    seed_legacy_user(fake_db, v, "gina01", totp_secret=TOTP)       # confirmed IS NULL (legacy)
-    secret, _ = enroll_totp(client, google, "gina01", v["password"], v["local_share"], sub="g-gina01", share1=v["share1"])
-    assert secret != TOTP
-    clock.advance(30)
-    assert unlock(client, "gina01", v["password"], v["local_share"], TOTP).status_code == 401
 
 
 # S6 — golden key in URLs / localStorage / console --------------------------------
@@ -181,7 +172,7 @@ def test_S6_frontend_purges_legacy_storage_on_load():
 # S7 — share3 readable inside the session JWT -------------------------------------
 def test_S7_session_token_is_opaque_and_tamper_proof(client, fake_db, legacy):
     v = legacy["vaults"][1]
-    seed_legacy_user(fake_db, v, "hank01", totp_secret=TOTP)
+    seed_vault(fake_db, v, "hank01", totp_secret=TOTP)
     tok = client.post("/api/unlock/verify-share", json={"username": "hank01", "password": v["password"],
                                                        "local_share": v["local_share"]}).get_json()["session_token"]
     y = v["share3"].split("-")[1]
@@ -195,7 +186,7 @@ def test_S7_session_token_is_opaque_and_tamper_proof(client, fake_db, legacy):
 
 def test_S7_session_token_expires(client, fake_db, legacy, clock):
     v = legacy["vaults"][1]
-    seed_legacy_user(fake_db, v, "ivan01", totp_secret=TOTP)
+    seed_vault(fake_db, v, "ivan01", totp_secret=TOTP)
     tok = client.post("/api/unlock/verify-share", json={"username": "ivan01", "password": v["password"],
                                                        "local_share": v["local_share"]}).get_json()["session_token"]
     clock.advance(svapp.SHARE_SESSION_TTL + 1)
@@ -221,7 +212,7 @@ def test_S8_id_token_is_verified_not_just_decoded():
 # S9 — legacy /api/login bypassed TOTP ----------------------------------------------
 def test_S9_legacy_login_without_totp_removed(client, fake_db, legacy):
     v = legacy["vaults"][1]
-    seed_legacy_user(fake_db, v, "kate01", totp_secret=TOTP)
+    seed_vault(fake_db, v, "kate01", totp_secret=TOTP)
     r = client.post("/api/login", json={"username": "kate01", "password": v["password"],
                                         "local_share": v["local_share"]})
     assert r.status_code == 410 and "golden_key" not in r.get_data(as_text=True)
@@ -229,7 +220,7 @@ def test_S9_legacy_login_without_totp_removed(client, fake_db, legacy):
 
 def test_S9_unlock_cannot_skip_totp(client, fake_db, legacy):
     v = legacy["vaults"][1]
-    seed_legacy_user(fake_db, v, "liam01", totp_secret=TOTP)
+    seed_vault(fake_db, v, "liam01", totp_secret=TOTP)
     tok = client.post("/api/unlock/verify-share", json={"username": "liam01", "password": v["password"],
                                                        "local_share": v["local_share"]}).get_json()["session_token"]
     for code in ("", "000000", "abcdef", "1234567"):
@@ -239,16 +230,31 @@ def test_S9_unlock_cannot_skip_totp(client, fake_db, legacy):
 # S10 — brute force / replay -------------------------------------------------------
 def test_S10_totp_code_cannot_be_replayed(client, fake_db, legacy):
     v = legacy["vaults"][1]
-    seed_legacy_user(fake_db, v, "mia01", totp_secret=TOTP)
+    seed_vault(fake_db, v, "mia01", totp_secret=TOTP)
     assert unlock(client, "mia01", v["password"], v["local_share"], TOTP).status_code == 200
     r = unlock(client, "mia01", v["password"], v["local_share"], TOTP)
     assert r.status_code == 401 and "already used" in r.get_json()["message"]
     assert unlock(client, "mia01", v["password"], v["local_share"], TOTP, offset=-1).status_code == 401
 
 
+def test_S10_two_requests_with_one_code_cannot_both_win(client, fake_db, legacy, monkeypatch):
+    """Both read the row before either writes: the second write must lose."""
+    seed_vault(fake_db, legacy["vaults"][1], "race01", totp_secret=TOTP)
+    stale = dict(fake_db.rows("totp_secrets", username="race01")[0])
+    monkeypatch.setattr(svapp, "_totp_row", lambda _u: dict(stale))
+    code = current_code(TOTP)
+    assert svapp.verify_totp("race01", code) == (True, "OK")
+    assert svapp.verify_totp("race01", code) == (False, svapp.TOTP_USED_MSG)
+
+
+def test_S10_no_or_filter_on_writes():
+    """PostgREST 12 re-applies `or=` to the updated row: a successful update looks like a miss."""
+    assert ".or_(" not in read("backend/app.py")
+
+
 def test_S10_unlock_attempts_are_rate_limited(client, fake_db, legacy):
     v = legacy["vaults"][1]
-    seed_legacy_user(fake_db, v, "noah01", totp_secret=TOTP)
+    seed_vault(fake_db, v, "noah01", totp_secret=TOTP)
     codes = [client.post("/api/unlock/verify-share", json={"username": "noah01", "password": "wrong",
                                                           "local_share": v["local_share"]}).status_code
              for _ in range(12)]
@@ -257,7 +263,7 @@ def test_S10_unlock_attempts_are_rate_limited(client, fake_db, legacy):
 
 def test_S10_totp_guessing_is_rate_limited(client, fake_db, legacy):
     v = legacy["vaults"][1]
-    seed_legacy_user(fake_db, v, "olga01", totp_secret=TOTP)
+    seed_vault(fake_db, v, "olga01", totp_secret=TOTP)
     tok = client.post("/api/unlock/verify-share", json={"username": "olga01", "password": v["password"],
                                                        "local_share": v["local_share"]}).get_json()["session_token"]
     codes = [client.post("/api/unlock/complete", json={"session_token": tok, "totp_code": "000000"}).status_code
@@ -303,8 +309,9 @@ def test_S13_wildcard_origin_config_rejected(env):
 
 # S14 — information leaks -------------------------------------------------------------
 def test_S14_internal_errors_are_generic(client, fake_db, legacy):
-    fake_db.fail_tables.add("shares")
     v = legacy["vaults"][1]
+    seed_vault(fake_db, v, "p")
+    fake_db.fail_tables.add("shares")
     r = client.post("/api/unlock/verify-share", json={"username": "p", "password": v["password"],
                                                      "local_share": v["local_share"]})
     assert r.status_code == 500
@@ -372,19 +379,6 @@ def test_S17_no_random_or_hardcoded_fallbacks_in_source():
     src = read("backend/app.py")
     assert "token_hex(32))" not in src
     assert "os.environ.get('FLASK_SECRET_KEY'" not in src and "onrender" not in src
-
-
-def test_S5_legacy_secret_stays_replaceable_after_legacy_unlock(client, google, fake_db, legacy, clock):
-    v = legacy["vaults"][1]
-    seed_legacy_user(fake_db, v, "hugo01", totp_secret=TOTP)        # confirmed IS NULL
-    r = client.post("/api/unlock/verify-share", json={"username": "hugo01", "password": v["password"],
-                                                     "local_share": v["local_share"]})
-    assert r.get_json()["totp_legacy"] is True
-    assert unlock(client, "hugo01", v["password"], v["local_share"], TOTP).status_code == 200
-    assert fake_db.rows("totp_secrets", username="hugo01")[0].get("confirmed") is None
-    clock.advance(30)
-    secret, _ = enroll_totp(client, google, "hugo01", v["password"], v["local_share"], sub="g-hugo01", share1=v["share1"])
-    assert secret != TOTP and fake_db.rows("totp_secrets", username="hugo01")[0]["confirmed"] is True
 
 
 # Requirement: backend authorization verified for EVERY route ------------------------

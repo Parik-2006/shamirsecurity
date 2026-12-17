@@ -1,6 +1,6 @@
 """Vault entry update / delete: authorization scope, share2 safety, rotation races."""
 import app as svapp
-from conftest import NONCE, register, seed_legacy_user, unlock
+from conftest import NONCE, register, seed_vault, unlock
 from test_phase3_controls import PW, bearer, qs, registered_with_totp, rotate
 
 
@@ -135,9 +135,9 @@ def test_delete_during_rotation_makes_rotation_refuse(client, google, fake_db, c
     assert [e["password"] for e in entries(client, r.get_json()["vault_token"])] == ["pw-2"]
 
 
-def test_legacy_vault_entries_can_be_updated_and_deleted(client, fake_db, legacy, clock):
+def test_entries_of_a_vault_opened_with_a_v1_file_can_be_updated_and_deleted(client, fake_db, legacy, clock):
     v = legacy["vaults"][2]
-    seed_legacy_user(fake_db, v, "legacy2", totp_secret="JBSWY3DPEHPK3PXP")  # pragma: allowlist secret
+    seed_vault(fake_db, v, "legacy2", totp_secret="JBSWY3DPEHPK3PXP")  # pragma: allowlist secret
     r = unlock(client, "legacy2", v["password"], v["local_share"], "JBSWY3DPEHPK3PXP")
     tok = r.get_json()["vault_token"]
     got = entries(client, tok)

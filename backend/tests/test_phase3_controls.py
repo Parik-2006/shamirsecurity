@@ -3,7 +3,7 @@ for TOTP enrolment, and master-key rotation (= revocation of compromised shares)
 import urllib.parse
 
 import app as svapp
-from conftest import NONCE, current_code, enroll_totp, register, seed_legacy_user, start_recovery, stepup, unlock
+from conftest import NONCE, current_code, enroll_totp, register, seed_vault, start_recovery, stepup, unlock
 
 TOTP = "JBSWY3DPEHPK3PXP"
 PW = "correct horse 1"
@@ -59,10 +59,10 @@ def test_recovery_and_totp_enrolment_sign_out_other_sessions(client, google, fak
     assert client.post("/api/get_passwords", json={}, headers=bearer(r.get_json()["vault_token"])).status_code == 200
 
     v = legacy["vaults"][1]
-    seed_legacy_user(fake_db, v, "lena01", totp_secret=TOTP)
-    old = unlock(client, "lena01", v["password"], v["local_share"], TOTP).get_json()["vault_token"]
+    seed_vault(fake_db, v, "lena01", google_sub="g-lena")
+    old = svapp.issue_vault_token("lena01", int(v["golden_key"]))
     clock.advance(30)
-    enroll_totp(client, google, "lena01", v["password"], v["local_share"], sub="g-lena", share1=v["share1"])
+    enroll_totp(client, google, "lena01", v["password"], v["local_share"], sub="g-lena")
     assert client.post("/api/get_passwords", json={}, headers=bearer(old)).status_code == 401
 
 
@@ -82,7 +82,7 @@ def test_vault_token_without_epoch_is_rejected(client, google, clock):
 # ============================================================================ lockout prevention
 def test_stranger_cannot_lock_the_owner_out_of_unlock(client, fake_db, legacy):
     v = legacy["vaults"][1]
-    seed_legacy_user(fake_db, v, "owner01", totp_secret=TOTP)
+    seed_vault(fake_db, v, "owner01", totp_secret=TOTP)
     attacker = {"X-Real-IP": "203.0.113.66"}
     codes = [client.post("/api/unlock/verify-share", headers=attacker,
                          json={"username": "owner01", "password": "wrong", "local_share": "x"}).status_code
@@ -95,7 +95,7 @@ def test_stranger_cannot_lock_the_owner_out_of_unlock(client, fake_db, legacy):
 
 def test_distributed_guessing_on_one_account_is_still_bounded(client, fake_db, legacy, monkeypatch):
     v = legacy["vaults"][1]
-    seed_legacy_user(fake_db, v, "target01", totp_secret=TOTP)
+    seed_vault(fake_db, v, "target01", totp_secret=TOTP)
     statuses = [client.post("/api/unlock/verify-share", headers={"X-Real-IP": f"10.0.{i // 250}.{i % 250}"},
                             json={"username": "target01", "password": "wrong", "local_share": "x"}).status_code
                 for i in range(305)]
@@ -104,7 +104,7 @@ def test_distributed_guessing_on_one_account_is_still_bounded(client, fake_db, l
 
 def test_totp_attempts_are_capped_per_share_session_and_per_user(client, fake_db, legacy):
     v = legacy["vaults"][1]
-    seed_legacy_user(fake_db, v, "pia01", totp_secret=TOTP)
+    seed_vault(fake_db, v, "pia01", totp_secret=TOTP)
 
     def new_token():
         return client.post("/api/unlock/verify-share", json={"username": "pia01", "password": v["password"],
@@ -125,7 +125,7 @@ def test_totp_attempts_are_capped_per_share_session_and_per_user(client, fake_db
 def test_password_and_file_alone_cannot_enrol_an_authenticator(client, google, fake_db, legacy):
     """Thief with password + local file but not the owner's Google account."""
     v = legacy["vaults"][1]
-    seed_legacy_user(fake_db, v, "quinn01", totp_secret=TOTP, google_sub="g-quinn-owner")
+    seed_vault(fake_db, v, "quinn01", google_sub="g-quinn-owner")
     tok = client.post("/api/unlock/verify-share", json={"username": "quinn01", "password": v["password"],
                                                        "local_share": v["local_share"]}).get_json()["session_token"]
     r = client.post("/api/totp/setup", json={"session_token": tok, "nonce": NONCE})
@@ -133,29 +133,12 @@ def test_password_and_file_alone_cannot_enrol_an_authenticator(client, google, f
     sid, cb = stepup(client, google, "/api/totp/setup", {"session_token": tok}, "g-thief")
     assert qs(cb) == {"stepup_error": "GOOGLE_ACCOUNT_MISMATCH"}
     assert client.post("/api/totp/setup/complete", json={"stepup_id": sid, "nonce": NONCE}).status_code in (401, 410)
-    assert fake_db.rows("totp_secrets", username="quinn01")[0]["secret"] == TOTP   # untouched
-
-
-def test_unbound_legacy_vault_requires_the_drive_share_that_matches(client, google, fake_db, legacy):
-    v, other = legacy["vaults"][1], legacy["vaults"][2]
-    seed_legacy_user(fake_db, v, "rosa01")
-    tok = client.post("/api/unlock/verify-share", json={"username": "rosa01", "password": v["password"],
-                                                       "local_share": v["local_share"]}).get_json()["session_token"]
-    google.put_file("g-thief", "rosa01", other["share1"])             # a share1 from a different vault
-    _sid, cb = stepup(client, google, "/api/totp/setup", {"session_token": tok}, "g-thief")
-    assert qs(cb) == {"stepup_error": "GOOGLE_ACCOUNT_MISMATCH"}
-    assert not fake_db.rows("totp_secrets", username="rosa01")
-    assert not (fake_db.rows("vault_accounts", username="rosa01")[0].get("google_sub"))
-
-    google.put_file("g-rosa", "rosa01", v["share1"])
-    sid, cb = stepup(client, google, "/api/totp/setup", {"session_token": tok}, "g-rosa")
-    assert qs(cb)["stepup"] == "totp"
-    assert fake_db.rows("vault_accounts", username="rosa01")[0]["google_sub"] == "g-rosa"   # now bound
+    assert not fake_db.rows("totp_secrets", username="quinn01")
 
 
 def test_stepup_result_is_one_time_and_bound_to_the_browser(client, google, fake_db, legacy):
     v = legacy["vaults"][1]
-    seed_legacy_user(fake_db, v, "sam01", google_sub="g-sam")
+    seed_vault(fake_db, v, "sam01", google_sub="g-sam")
     tok = client.post("/api/unlock/verify-share", json={"username": "sam01", "password": v["password"],
                                                        "local_share": v["local_share"]}).get_json()["session_token"]
     sid, _cb = stepup(client, google, "/api/totp/setup", {"session_token": tok}, "g-sam")

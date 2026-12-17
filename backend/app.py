@@ -430,6 +430,18 @@ def get_account(username):
     return resp.data[0] if resp.data else None
 
 
+def get_active_account(username):
+    """The account row of a vault this application created, or None.
+
+    The ONE rule against pre-containment vaults (SECURITY.md, "Legacy vaults"): their keys,
+    shares and TOTP secrets were publicly readable, so knowing them proves nothing. Such a
+    vault has no account row, or one without a key verifier AND a Google binding. It is
+    refused everywhere and can never be bound, verified or upgraded by a request.
+    """
+    acct = get_account(username)
+    return acct if acct and acct.get("key_check") and acct.get("google_sub") else None
+
+
 def username_taken(username):
     if get_share2(username) or get_account(username):
         return True
@@ -610,23 +622,6 @@ def bearer_token():
     return h[7:].strip() if h.lower().startswith("bearer ") else ""
 
 
-def ensure_account(username):
-    """vault_accounts row for a vault (legacy vaults get one with key_check NULL)."""
-    acct = get_account(username)
-    if acct is not None:
-        return acct
-    now = time.time()
-    try:
-        db().table("vault_accounts").insert({"username": username, "session_epoch": 0,
-                                             "created_at": now, "updated_at": now}).execute()
-    except Exception:
-        pass            # created concurrently
-    acct = get_account(username)
-    if acct is None:
-        raise ApiError("Service temporarily unavailable", 503, "ACCOUNT_STATE_UNAVAILABLE")
-    return acct
-
-
 def session_epoch(acct):
     return int(acct.get("session_epoch") or 0)
 
@@ -634,7 +629,9 @@ def session_epoch(acct):
 def bump_session_epoch(username):
     """Invalidate every vault token issued so far for this vault (compare-and-set)."""
     for _ in range(3):
-        acct = ensure_account(username)
+        acct = get_active_account(username)
+        if acct is None:
+            break
         e = session_epoch(acct)
         q = db().table("vault_accounts").update({"session_epoch": e + 1, "updated_at": time.time()})             .eq("username", username)
         q = q.is_("session_epoch", "null") if acct.get("session_epoch") is None else q.eq("session_epoch", e)
@@ -644,8 +641,10 @@ def bump_session_epoch(username):
 
 
 def issue_vault_token(username, golden_int):
-    e = session_epoch(ensure_account(username))
-    return seal_token("vault", VAULT_SESSION_TTL, u=username, k=str(golden_int), e=e)
+    acct = get_active_account(username)
+    if acct is None:
+        raise ApiError("Service temporarily unavailable", 503, "ACCOUNT_STATE_UNAVAILABLE")
+    return seal_token("vault", VAULT_SESSION_TTL, u=username, k=str(golden_int), e=session_epoch(acct))
 
 
 def require_vault(fn):
@@ -654,59 +653,29 @@ def require_vault(fn):
     def wrapper(*a, **kw):
         p = open_token(bearer_token(), "vault")
         try:
-            acct = get_account(p["u"])
+            acct = get_active_account(p["u"])
         except Exception:
             log.exception("session check unavailable")
             raise ApiError("Service temporarily unavailable", 503, "SESSION_CHECK_UNAVAILABLE")
-        if acct is None or "e" not in p or session_epoch(acct) != int(p["e"]):
+        # The key check ties the token to THIS vault: a token of a removed vault is useless
+        # against a new vault registered under the same name.
+        if (acct is None or "e" not in p or session_epoch(acct) != int(p["e"])
+                or not key_matches(acct, int(p["k"]))):
             raise ApiError("Session was signed out. Please unlock again.", 401, "SESSION_REVOKED")
         return fn(p["u"], int(p["k"]), *a, **kw)
     return wrapper
 
 
 # ---------------------------------------------------------------------------
-# Key verification: distinguish "empty vault" from "wrong key"
+# Key verification
 # ---------------------------------------------------------------------------
 def key_check_value(golden_int):
     return hmac.new(golden_int_to_fernet(golden_int), KEY_CHECK_INFO, hashlib.sha256).hexdigest()
 
 
-def assess_key(username, golden_int, rows=None):
-    """Return 'verified', 'empty' or 'mismatch' for a reconstructed golden key."""
-    acct = get_account(username)
-    if acct and acct.get("key_check"):
-        return "verified" if hmac.compare_digest(acct["key_check"], key_check_value(golden_int)) else "mismatch"
-    rows = vault_rows(username) if rows is None else rows
-    if not rows:
-        return "empty"
-    f = Fernet(golden_int_to_fernet(golden_int))
-    for r in rows:
-        try:
-            f.decrypt(r["encrypted_password"].encode())
-            return "verified"
-        except Exception:
-            continue
-    return "mismatch"
-
-
-def pin_key_check(username, golden_int, google_sub=None):
-    """Store the verifier once the key is known-good (or defines the first entry)."""
-    acct = get_account(username)
-    kc = key_check_value(golden_int)
-    if acct is None:
-        row = {"username": username, "key_check": kc, "created_at": time.time(), "updated_at": time.time()}
-        if google_sub:
-            row["google_sub"] = google_sub
-        db().table("vault_accounts").insert(row).execute()
-        return
-    update = {}
-    if not acct.get("key_check"):
-        update["key_check"] = kc
-    if google_sub and not acct.get("google_sub"):
-        update["google_sub"] = google_sub
-    if update:
-        update["updated_at"] = time.time()
-        db().table("vault_accounts").update(update).eq("username", username).execute()
+def key_matches(acct, golden_int):
+    """Does a reconstructed key belong to this vault? Only the stored verifier decides."""
+    return hmac.compare_digest(acct["key_check"], key_check_value(golden_int))
 
 
 KEY_MISMATCH_MSG = ("Your shares reconstruct a key that does not match your stored vault entries. "
@@ -722,9 +691,12 @@ def _totp_row(username):
 
 
 def _totp_secret_plain(stored):
-    if stored.startswith(TOTP_ENC_PREFIX):
-        return _data_fernet().decrypt(stored[len(TOTP_ENC_PREFIX):].encode()).decode()
-    return stored   # legacy plaintext secret
+    if not stored.startswith(TOTP_ENC_PREFIX):
+        raise ValueError("TOTP secret is not encrypted")     # never accept a plaintext (legacy) secret
+    return _data_fernet().decrypt(stored[len(TOTP_ENC_PREFIX):].encode()).decode()
+
+
+TOTP_USED_MSG = "This code was already used. Wait for the next one."
 
 
 def verify_totp(username, code):
@@ -732,7 +704,7 @@ def verify_totp(username, code):
     if not re.fullmatch(r"\d{6}", code or ""):
         return False, "Enter the 6-digit code."
     row = _totp_row(username)
-    if not row:
+    if not row or row.get("confirmed") is None:      # NULL = legacy secret, publicly readable once
         return False, "Authenticator not set up for this vault."
     totp = pyotp.TOTP(_totp_secret_plain(row["secret"]))
     now_step = int(time.time()) // 30
@@ -743,20 +715,20 @@ def verify_totp(username, code):
             break
     if matched is None:
         return False, "Invalid or expired code."
-    # Atomic single-use: only succeeds if this step is newer than the last used one.
+    # Atomic single-use (compare-and-set on the step we read). Not an `or=` filter: some
+    # PostgREST versions re-apply it to the UPDATED row and return nothing, which would
+    # make every correct code look already used.
+    last = row.get("last_used_step")
+    if last is not None and matched <= int(last):
+        return False, TOTP_USED_MSG
     # A NEW enrolment (confirmed = FALSE) becomes confirmed by its first valid code.
-    # A LEGACY row (confirmed IS NULL) stays NULL: its secret is presumed exposed and
-    # must remain replaceable by the owner via /api/totp/setup.
     update = {"last_used_step": matched}
     if row.get("confirmed") is False:
         update["confirmed"] = True
-    res = (db().table("totp_secrets")
-           .update(update)
-           .eq("username", username)
-           .or_(f"last_used_step.is.null,last_used_step.lt.{matched}")
-           .execute())
-    if not res.data:
-        return False, "This code was already used. Wait for the next one."
+    q = db().table("totp_secrets").update(update).eq("username", username).eq("secret", row["secret"])
+    q = q.is_("last_used_step", "null") if last is None else q.eq("last_used_step", last)
+    if not q.execute().data:
+        return False, TOTP_USED_MSG
     return True, "OK"
 
 
@@ -1101,9 +1073,8 @@ def register_result():
 # =============================================================================
 # TOTP SETUP  (requires the share-verified session: password + local share)
 # =============================================================================
-# Every enrolment (first one, unconfirmed one, or replacement of a LEGACY secret that
-# was publicly readable) needs password + local share AND a Google step-up proving
-# control of the account that holds share1. A thief with only the password and the
+# Every enrolment (first one, or replacement of an unconfirmed one) needs password +
+# local share AND a Google step-up with the account bound at registration. A thief with only the password and the
 # file can therefore never bind their own authenticator to someone else's vault.
 @app.route("/api/totp/setup", methods=["POST"])
 def totp_setup():
@@ -1131,6 +1102,11 @@ def totp_setup_complete():
     sess = claim_stepup(stepup_id, nonce, "totp_enroll")
     username = sess["username"]
     payload = decrypt_at_rest(sess["result_enc"])
+    # The vault may have been removed, or re-created under the same name, since the step-up.
+    acct, share2 = get_active_account(username), get_share2(username)
+    if not acct or not share2 or not key_matches(
+            acct, recover_secret([parse_share(share2), parse_share(payload["s3"], 3)])):
+        raise ApiError("Vault not found.", 404, "ACCOUNT_NOT_FOUND")
 
     row = _totp_row(username)
     if row and row.get("confirmed") is True:
@@ -1202,29 +1178,15 @@ def claim_stepup(stepup_id, nonce, purpose):
     return sess
 
 
-def check_google_binding(username, google_sub, credentials, expected_golden):
-    """The signed-in Google account must be the one that owns this vault's share1.
-
-    Bound vaults compare the verified Google `sub`. Legacy vaults without a binding
-    must prove it: a share1 in that Drive has to reconstruct, with share2, the same
-    key the caller already proved (so a stranger's Drive cannot claim the vault).
-    """
-    acct = ensure_account(username)
-    if acct.get("google_sub"):
-        if not hmac.compare_digest(acct["google_sub"], google_sub):
-            raise ApiError("Wrong Google account for this vault.", 403, "GOOGLE_ACCOUNT_MISMATCH")
-        return
-    share2 = get_share2(username)
-    if not share2:
-        raise ApiError("Vault not found.", 404, "ACCOUNT_NOT_FOUND")
-    s2 = parse_share(share2)
-    for cand in drive_find_share1_candidates(drive_service(credentials), username):
-        s1 = parse_share(cand, expected_x=1)
-        if s1[0] != s2[0] and recover_secret([s1, s2]) == expected_golden:
-            db().table("vault_accounts").update({"google_sub": google_sub, "updated_at": time.time()}) \
-                .eq("username", username).is_("google_sub", "null").execute()
-            return
-    raise ApiError("This Google account does not hold this vault's share.", 403, "GOOGLE_ACCOUNT_MISMATCH")
+def check_google_binding(username, google_sub, expected_golden):
+    """The signed-in Google account must be the one bound at registration, and the key the
+    caller holds must be this vault's key. There is no other way to prove ownership: a share1
+    in someone's Drive is NOT proof (legacy shares were publicly readable)."""
+    acct = get_active_account(username)
+    if acct is None or not hmac.compare_digest(acct["google_sub"], google_sub):
+        raise ApiError("Wrong Google account for this vault.", 403, "GOOGLE_ACCOUNT_MISMATCH")
+    if not key_matches(acct, expected_golden):
+        raise ApiError(KEY_MISMATCH_MSG, 409, "KEY_MISMATCH")
 
 
 def _stepup_callback(sess, credentials, google_sub):
@@ -1238,11 +1200,11 @@ def _stepup_callback(sess, credentials, google_sub):
     try:
         if purpose == "totp_enroll":
             golden = recover_secret([parse_share(share2), parse_share(payload["s3"], 3)])
-            check_google_binding(username, google_sub, credentials, golden)
+            check_google_binding(username, google_sub, golden)
             result = {"s3": payload["s3"]}
         else:                               # rotate
             old = int(payload["k_old"])
-            check_google_binding(username, google_sub, credentials, old)
+            check_google_binding(username, google_sub, old)
             result = rotate_vault_key(username, old, payload, credentials)
     except Exception:
         # Burn the session: never leave the pending key material behind.
@@ -1274,7 +1236,7 @@ def unlock_verify_share():
         parse_share(share3, expected_x=3)
     except Exception:
         raise ApiError(UNLOCK_FAILED, 401, "UNLOCK_FAILED")
-    if not get_share2(username):
+    if not get_active_account(username) or not get_share2(username):
         raise ApiError(UNLOCK_FAILED, 401, "UNLOCK_FAILED")
 
     row = _totp_row(username)
@@ -1282,8 +1244,7 @@ def unlock_verify_share():
         "status": "success",
         "message": "Share verified. Enter your authenticator code.",
         "session_token": seal_token("share_verified", SHARE_SESSION_TTL, u=username, s3=share3),
-        "totp_enrolled": bool(row and row.get("confirmed") is not False),
-        "totp_legacy": bool(row and row.get("confirmed") is None),
+        "totp_enrolled": bool(row and row.get("confirmed")),
     })
 
 
@@ -1300,6 +1261,9 @@ def unlock_complete():
     rate_limit("unlock_totp:ip", client_ip(), 30, 5 * 60)
     rate_limit("unlock_totp:user", username.lower(), 30, 15 * 60)
 
+    acct = get_active_account(username)
+    if acct is None:
+        raise ApiError(UNLOCK_FAILED, 401, "UNLOCK_FAILED")
     ok, msg = verify_totp(username, totp_code)
     if not ok:
         raise ApiError(msg, 401, "TOTP_INVALID")
@@ -1309,13 +1273,10 @@ def unlock_complete():
         raise ApiError(UNLOCK_FAILED, 401, "UNLOCK_FAILED")
     golden_int = recover_secret([parse_share(share2), parse_share(session["s3"], 3)])
 
-    status = assess_key(username, golden_int)
-    if status == "mismatch":
+    if not key_matches(acct, golden_int):
         raise ApiError(KEY_MISMATCH_MSG, 409, "KEY_MISMATCH")
-    if status == "verified":
-        pin_key_check(username, golden_int)
-    log.info("unlock completed key_status=%s", status)
-    return jsonify({"status": "success", "username": username, "key_status": status,
+    log.info("unlock completed")
+    return jsonify({"status": "success", "username": username, "key_status": "verified",
                     "vault_token": issue_vault_token(username, golden_int),
                     "expires_in": VAULT_SESSION_TTL})
 
@@ -1388,8 +1349,11 @@ def recovery_callback():
         if is_stepup:
             return _stepup_callback(sess, credentials, google_sub)
 
-        acct = get_account(username)
-        if acct and acct.get("google_sub") and not hmac.compare_digest(acct["google_sub"], google_sub):
+        acct = get_active_account(username)
+        if acct is None:                    # unknown, removed or legacy vault: same answer
+            _burn_session(recovery_id)
+            return fail("SHARE1_NOT_FOUND")
+        if not hmac.compare_digest(acct["google_sub"], google_sub):
             log.warning("recovery: google account mismatch")
             return fail("GOOGLE_ACCOUNT_MISMATCH")
 
@@ -1453,6 +1417,13 @@ def recovery_complete():
 
     username = sess["username"]
     rate_limit("recovery_complete:user", username.lower(), 10, 15 * 60)
+    blob = decrypt_at_rest(sess["share1_enc"])
+    acct = get_active_account(username)
+    # Checked again here: the vault may have been removed, or re-created by someone else,
+    # since the Google sign-in.
+    if acct is None or not hmac.compare_digest(acct["google_sub"], str(blob.get("sub") or "")):
+        _burn_session(recovery_id)
+        raise ApiError("Recovery failed for this account.", 404, "ACCOUNT_NOT_FOUND")
     ok, msg = verify_totp(username, totp_code)
     if not ok:
         raise ApiError(msg, 401, "TOTP_INVALID")
@@ -1461,23 +1432,16 @@ def recovery_complete():
     if not share2:
         raise ApiError("Recovery failed for this account.", 404, "ACCOUNT_NOT_FOUND")
     s2 = parse_share(share2)
-    blob = decrypt_at_rest(sess["share1_enc"])
-
-    rows = vault_rows(username)
-    chosen, chosen_status, saw_mismatch = None, None, False
+    chosen, saw_mismatch = None, False
     for cand in blob["c"]:                      # newest Drive file first
         s1 = parse_share(cand, expected_x=1)
         if s1[0] == s2[0]:
             continue
         g = recover_secret([s1, s2])
-        st = assess_key(username, g, rows)
-        if st == "verified":
-            chosen, chosen_status = (s1, g), st
+        if key_matches(acct, g):
+            chosen = (s1, g)
             break
-        if st == "empty" and chosen is None:
-            chosen, chosen_status = (s1, g), st
-        if st == "mismatch":
-            saw_mismatch = True
+        saw_mismatch = True
     if chosen is None:
         db().table("recovery_sessions").update({"completed": True, "share1_enc": None}) \
             .eq("recovery_id", recovery_id).execute()
@@ -1488,17 +1452,15 @@ def recovery_complete():
     s1, golden_int = chosen
     share3 = share_at([s1, s2], 3)
     new_local_share = encrypt_share(f"{share3[0]}-{share3[1]}", new_password)
-    if chosen_status == "verified":
-        pin_key_check(username, golden_int, google_sub=blob.get("sub"))
 
     db().table("recovery_sessions").update({"totp_done": True, "completed": True, "share1_enc": None}) \
         .eq("recovery_id", recovery_id).execute()
     bump_session_epoch(username)        # recovery signs out every other session
-    log.info("recovery completed key_status=%s", chosen_status)
+    log.info("recovery completed")
     return jsonify({
         "status": "success",
         "username": username,
-        "key_status": chosen_status,
+        "key_status": "verified",
         "new_local_share": new_local_share,
         "vault_token": issue_vault_token(username, golden_int),
         "expires_in": VAULT_SESSION_TTL,
@@ -1511,18 +1473,12 @@ def recovery_complete():
 # =============================================================================
 @app.route("/api/add_password", methods=["POST"])
 @require_vault
-def add_password(username, golden_int):
+def add_password(username, golden_int):      # require_vault already proved the key
     data = body()
     s_name = field(data, "service_name", max_len=256)
     s_user = field(data, "service_username", required=False, max_len=256)
     s_pass = field(data, "password_to_save", max_len=MAX_PASSWORD_LEN, strip=False)
     rate_limit("vault_write:user", username.lower(), 60, 15 * 60)
-
-    rows = vault_rows(username)
-    status = assess_key(username, golden_int, rows)
-    if status == "mismatch":
-        raise ApiError(KEY_MISMATCH_MSG, 409, "KEY_MISMATCH")
-    pin_key_check(username, golden_int)   # first entry defines / confirms the verifier
 
     f = Fernet(golden_int_to_fernet(golden_int))
     db().table("shares").insert({
@@ -1644,10 +1600,6 @@ def rotate_init(username, golden_int):
     ok, msg = verify_totp(username, totp_code)
     if not ok:
         raise ApiError(msg, 401, "TOTP_INVALID")
-    status = assess_key(username, golden_int)
-    if status == "mismatch":
-        raise ApiError(KEY_MISMATCH_MSG, 409, "KEY_MISMATCH")
-    pin_key_check(username, golden_int)      # rotation needs a stored verifier to compare against
 
     new_golden = random.SystemRandom().randint(1, PRIME - 1)
     n1, n2, n3 = [f"{x}-{y}" for x, y in make_random_shares(new_golden, 2, 3)]
