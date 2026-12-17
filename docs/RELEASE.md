@@ -21,7 +21,7 @@ production deployment approval (§C).
 | Data encrypted with a `DATA_ENCRYPTION_KEY` | **0 rows**: fresh `JWT_SECRET` / `DATA_ENCRYPTION_KEY` may be generated | §A.1 result |
 | `003_legacy_secret_cleanup.sql` | **Not run on production.** Rehearsed on the real backup 2026-12-17: PASS (§F.2). Needs the repair, affected-user remediation, a fresh verified backup and separate approval | §F |
 | Production database audit | **PASS** 2026-12-17, read-only: all 6 tables (count + md5 + RLS) and the whole `public` schema, grants and functions are identical to backup `20261215-193909Z`; 11/11 permission checks; no orphaned or malformed rows | §F.2 |
-| Legacy vault audit | 2026-12-17: 4 of 6 vaults (every vault that has entries) need the share2 repair; 2 are empty, abandoned sign-ups. **No vault with entries passes the new app's Drive recovery until the repair** | §F.2 |
+| Legacy vault audit | 2026-12-17: 4 of 6 vaults (every vault that has entries) need the share2 repair; 2 are empty and cannot be opened with their current share. **No vault with entries passes the new app's Drive recovery until the repair** | §F.2 |
 | `main` / `security/vercel-migration` | Both at `e16db3b` on 2026-12-17; later commits go to `security/vercel-migration` only until the gate (§B). Since `928464c`: documentation, the Search Console file, `semver` 6.3.2 (build-time), and `regions: ["bom1"]` | `git log` |
 | Function region | **`bom1`** (Mumbai), next to both Supabase projects (staging ap-south-1; production confirmed by its pooler host, 2026-12-17); set per deployment by `vercel.json`, the project default is still `iad1`). From the default `iad1` every Supabase call got Cloudflare 526 and the backend failed closed | TESTING.md |
 | Staging deployment | `dpl_BoBiBDCU…` (`15aa4da`, `bom1`) on the branch URL `shamirsecurity-git-secur-27df4b-…`; staging client, callback and database confirmed. Previous target `dpl_GaBEAi6…` (`d925227`) kept | TESTING.md |
@@ -251,6 +251,7 @@ Every row must be PASS, with evidence, before the owner's explicit approval.
 | Every Render service suspended, auto-deploy off | HTTP 503 `suspend-by-user` on all four |
 | OAuth A.5 done (redirect URIs, branding, published) | console |
 | Ignored Build Step: currently `exit 0` (all Git builds skipped); production is staged with the CLI (§C), so A.6 can stay as is | `vercel api` |
+| **Legacy-vault protection (found 2026-12-17): OPEN, blocks the release.** Vaults that existed before the containment need stronger protection than the app gives them today. Details are in the owner's private checklist | owner decision, then re-test |
 | Staging browser tests §E done | owner confirmation |
 | Backend + frontend regression green on the exact commit; GitHub CI green | TESTING.md, Actions |
 | `main` and `security/vercel-migration` point to the same approved commit | `git rev-parse` |
@@ -375,13 +376,17 @@ ends in `ROLLBACK`, HTTP limited to GET) and then `rehearse.py`; `repair_diagnos
 
 **Cause of the mismatches:** each was made by a completed recovery in the old app, which replaced share2 but
 not the Drive share. The share read from Drive during those recoveries equals the original, so after the
-repair both the original file and Drive recovery work. **Limit of the repair:** it retires the newer file the
+repair both the original file and Drive recovery work (computed from the stored shares; no real Drive was contacted). **Limit of the repair:** it retires the newer file the
 old recovery handed out. From `003188a` on, that file had a hidden random password and was already unusable.
 Before it, the user chose the password, so one such file may work today; that owner is told to use the
 original file or Drive recovery.
 
 **Order:** release, then repair and backfill (approval), then the legacy-vault check in §D, then user
-notification, fresh backup, 003. After 003 the repair is only possible from the backup.
+notification, fresh backup, 003. After 003 the repair is only possible from the backup. Run `rehearse.py` again on
+that fresh backup first: it will also hold rows written by the new app, which this rehearsal did not cover.
+
+**What "identical to the backup" proves:** nothing changed since 2026-12-15. Integrity before the containment
+(2026-12-10) cannot be proven, because the anon key could write then.
 
 `003_legacy_secret_cleanup.sql` runs only after: the release is live, the affected-user
 remediation (CONTAINMENT Step 3) is under way, a fresh verified backup exists, and a separate approval.
