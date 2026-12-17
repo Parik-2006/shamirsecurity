@@ -289,17 +289,27 @@ def test_invalid_client_secret_in_recovery(client, google, fake_db, monkeypatch)
 def test_vercel_access_log_hides_oauth_codes(env, capsys):
     import importlib.util
     import pathlib
+    import sys
+    from http import HTTPStatus
     from http.server import BaseHTTPRequestHandler
-    before = BaseHTTPRequestHandler.log_message
+
+    class VercelHandler(BaseHTTPRequestHandler):          # as in vercel_runtime/vc_init.py
+        def __init__(self):
+            pass
+
+        def log_message(self, format, *args):
+            sys.stdout.write(format % args + "\n")
+
+    before = BaseHTTPRequestHandler.log_request
     path = pathlib.Path(svapp.__file__).resolve().parent.parent / "api" / "index.py"
     spec = importlib.util.spec_from_file_location("vercel_entry", path)
     try:
         spec.loader.exec_module(importlib.util.module_from_spec(spec))
-        h = BaseHTTPRequestHandler.__new__(BaseHTTPRequestHandler)
-        h.client_address = ("127.0.0.1", 1)
-        h.log_message('"%s" %s %s', "GET /api/google/callback?state=STATE1&iss=x&code=4/CODE1&scope=s HTTP/1.1", "302", "-")
+        h = VercelHandler()
+        h.requestline = "GET /api/google/callback?state=STATE1&iss=x&code=4/CODE1&scope=s HTTP/1.1"
+        h.log_request(HTTPStatus.FOUND)
     finally:
-        BaseHTTPRequestHandler.log_message = before
-    err = capsys.readouterr().err
-    assert "/api/google/callback" in err and "302" in err
-    assert "STATE1" not in err and "CODE1" not in err
+        BaseHTTPRequestHandler.log_request = before
+    out = capsys.readouterr().out
+    assert "/api/google/callback" in out and '" 302 -' in out
+    assert "STATE1" not in out and "CODE1" not in out

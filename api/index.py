@@ -13,13 +13,12 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 
 from app import _RedactQueryFilter, app  # noqa: E402,F401  (app is re-exported for the Vercel runtime)
 
-# Vercel's runtime writes its own access log, outside `logging`, with the full callback URL.
-# Keep Google's one-time `code` and our `state` out of it.
-_log_message = BaseHTTPRequestHandler.log_message
+# Vercel's runtime writes its own access log to stdout, outside `logging`, with the full callback URL.
+# It overrides log_message but inherits log_request, so Google's one-time `code` and our `state`
+# are taken out there.
+def _log_request(self, code="-", size="-"):
+    line = _RedactQueryFilter._pat.sub(r"\1<redacted>", self.requestline)
+    self.log_message('"%s" %s %s', line, str(getattr(code, "value", code)), str(size))
 
 
-def _redacted_log_message(self, format, *args):
-    _log_message(self, "%s", _RedactQueryFilter._pat.sub(r"\1<redacted>", format % args))
-
-
-BaseHTTPRequestHandler.log_message = _redacted_log_message
+BaseHTTPRequestHandler.log_request = _log_request
