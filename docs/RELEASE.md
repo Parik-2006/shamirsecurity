@@ -8,6 +8,13 @@ The single ordered runbook for taking the patched application live on
 
 **The new application is live** on `https://shamirsecurity.vercel.app` since 2026-12-17 20:08 UTC
 (`dpl_78jCb8t7…`, code of `37d393c`), promoted with the owner's approval after all 36 staged checks passed.
+Current build since about 21:30 UTC the same day: `dpl_6WHTrFS9…` (`5f1ade0`), the first automatic one from `main`.
+
+**Defect found by the first real sign-in (20:58 UTC), fixed:** every registration ended in
+`REGISTRATION_FAILED`. The client secret in Production `GOOGLE_CREDENTIALS_JSON` was not valid, so Google
+answered `invalid_client` at the token exchange, before anything was written. The owner stored a new secret
+for the same client. The app now reports this fault as `OAUTH_CLIENT_INVALID`, Vercel's access log no longer
+contains the one-time `code` and `state`, and the registration status card is centered.
 
 **Not yet tested with real people's tools:** Google sign-in, Drive and a real authenticator in a browser
 (§D, owner). The owner chose to do all of these in one session after promotion, so the staging browser
@@ -25,7 +32,7 @@ auto-deploy, GitHub branch protection, credential rotation (CONTAINMENT Step 4).
 | `003_legacy_secret_cleanup.sql` | **Not needed, do not run.** After the removal in §F nothing is left for it to change (rehearsed) | §F |
 | Removal of the six legacy vaults | **Done 2026-12-17 19:29 UTC**, owner-approved, verified: 37 rows deleted, structure and permissions identical | §F |
 | Production database audit | **PASS** 2026-12-17, read-only: all 6 tables (count + md5 + RLS) and the whole `public` schema, grants and functions are identical to backup `20261215-193909Z`; 11/11 permission checks; no orphaned or malformed rows | §F.2 |
-| `main` / `security/vercel-migration` | `main` is at `b0c90f4`; the live build is `37d393c`, and the running application is the same. `security/vercel-migration` is ahead with documentation and the removal of an empty, unused file. `main` is **not protected** yet: every push to it goes live, whatever CI says | `git log` |
+| `main` / `security/vercel-migration` | `main` is at `5f1ade0`, which is the live build. `security/vercel-migration` is ahead with documentation only. `main` is **not protected** yet: every push to it goes live, whatever CI says | `git log` |
 | Function region | **`bom1`** (Mumbai), next to both Supabase projects (staging ap-south-1; production confirmed by its pooler host, 2026-12-17); set per deployment by `vercel.json`, the project default is still `iad1`). From the default `iad1` every Supabase call got Cloudflare 526 and the backend failed closed | TESTING.md |
 | Staging deployment | `dpl_4BPEE1Tc…` (`b0c90f4`), the first automatic preview build, on the branch URL `shamirsecurity-git-secur-27df4b-…`. That URL did **not** follow the build by itself: after each preview build run `npx vercel@latest alias set <new preview url> <branch url>`, because the staging Google callbacks depend on it | `vercel inspect` |
 | GitHub CI | Green on every release-branch commit | GitHub Actions |
@@ -36,7 +43,7 @@ auto-deploy, GitHub branch protection, credential rotation (CONTAINMENT Step 4).
 | Production env vars (§A.4) | **Done and verified 2026-12-16** (see §A.4 result): exactly the six required, all Production-only; nine obsolete ones removed | `vercel env list` |
 | Preview env vars | Six, all scoped to `security/vercel-migration`, staging values; not changed by this step. Note: Preview `JWT_SECRET`/`DATA_ENCRYPTION_KEY` were replaced on 2026-12-15 19:54–19:55 UTC (see §A.4 result) | `vercel env list` |
 | Google OAuth (§A.5) | Both production callbacks are registered and accepted: 36 of 36 requests from 20:32 UTC on. In the first half hour after saving, Google's servers disagreed and some requests got `redirect_uri_mismatch` | repeated requests to Google |
-| Production deployment | **Live**: `dpl_78jCb8t7…`, `bom1`. Staged 36/36; public domain 36/36. 132 screens (Chrome, Firefox, WebKit; 4 sizes; API stubbed) without a problem. Runtime logs around the release: no errors, no secrets (the free plan keeps about one hour) | §D, TESTING.md |
+| Production deployment | **Live**: `dpl_6WHTrFS9…` (`5f1ade0`), `bom1`. Public domain 38/38, now including the Google client secret for both callbacks | §D, TESTING.md |
 | Release code on the hosted production database | **PASS 17/17** (2026-12-18, only Google simulated, disposable account removed afterwards): registration, entries, authenticator codes, recovery, key rotation, sign-out, old-format vault refused | TESTING.md |
 | Supabase legacy API keys | **Deadline:** Supabase ends the legacy `anon`/`service_role` keys at the end of 2026. If Production still holds a legacy `service_role` key (starts with `eyJ`), **the released app stops working when Supabase ends them**, so this is a release-gate item (§B). Create the new keys, set Production (and Preview) `SUPABASE_SERVICE_ROLE_KEY` to the new `sb_secret_…` key (the app accepts it), then *disable the legacy keys*. That also invalidates the anon key in Git history and the possibly exposed server key (CONTAINMENT Step 4). Owner decision; not done. 2026-12-17: production has `sb_secret_` keys and one was used successfully for the audit (REST and Storage), but **which key type Vercel Production holds is still unverified**: the variable is Sensitive, last changed 2026-12-11 | Supabase docs: *Migrating to publishable and secret API keys* |
 | Search Console verification file | Integrated (`frontend/public/google05f0b85c667049b9.html`); *Verify* after the production deployment | §A.5, §D |
@@ -292,6 +299,8 @@ only. At the gate, `main` is fast-forwarded to the approved commit (no merge com
    A database error here (e.g. `RATE_LIMITER_UNAVAILABLE`) stops the release. Open the Google address
    returned by `/api/register/init` **and** by `/api/recovery/init`: a `redirect_uri_mismatch` page stops
    it too. `backups\tools\release_check.py <url> [--vercel]` (local tool) does all of this step.
+   Also test the **client secret**: open each callback with the returned `state` and a made-up `code`.
+   `OAUTH_CLIENT_INVALID` stops the release; `REGISTRATION_FAILED` / `RECOVERY_FAILED` is the good answer.
 4. `npx vercel@latest promote <url>`; then set A.6 to the release command if it was held.
 5. Run §D, then protect `main` on GitHub (free for public repositories): require the status checks
    `backend` and `frontend`, include administrators, block force pushes and deletion. Do **not** require

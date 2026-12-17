@@ -18,6 +18,8 @@ Last full run: 2026-12-18 (208 backend, 11 frontend), on the code that refuses p
 
 | Suite | Result |
 |---|---|
+| Backend `pytest` on `5f1ade0` | **211 passed**. New: Google refuses the client secret (registration and recovery, through the real OAuth library), and OAuth codes stay out of Vercel's access log. The three tests fail on the previous code |
+| Live site on `5f1ade0` | `release_check.py` **38/38**; status card centered in Chrome, Firefox and WebKit at 5 sizes (30/30) |
 | Backend `pytest`, 2026-12-18, hardened application | **208 passed**, 0 failed, 0 skipped |
 | — `test_legacy_takeover` (new, 34 cases) | an attacker with the complete exposed rows: unlock, authenticator setup, recovery, rotation, forged tokens, old pending and recovery rows; before and after removal; reused usernames. Run against the previous `app.py`, 26 of the 34 fail, so they do detect the weakness |
 | Frontend, ESLint, build, `npm audit`, `pip-audit`, secret scan, 2026-12-18 | 11 passed; 0 problems; OK; 0 vulnerabilities; none; no secrets (one false positive outside the baseline: the character set of an animation in `DownloadShare.jsx`) |
