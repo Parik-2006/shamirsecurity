@@ -16,7 +16,7 @@ rotation) is still open.
 
 **Correction (2026-12-17):** the other Render services (`-709`, `-710`, `-1-aclh`) were found still running,
 and `-710` had redeployed after a push to `main`. The database refuses their anon key, so the containment holds, but they must be
-suspended too (RELEASE.md §0).
+suspended too (RELEASE.md §0). **Resolved later the same day:** all of them now answer `suspend-by-user`.
 
 **Ground rule:** the legacy Render code is **never** given the service-role / secret
 key. Its unauthenticated endpoints (`/api/login`, `/api/register/complete`,

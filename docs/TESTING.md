@@ -20,7 +20,11 @@ Last full run: 2026-12-17 (176 backend, 11 frontend; application code unchanged 
 |---|---|
 | Backend `pytest`, 2026-12-17, after the audit-script fix | **176 passed**, 0 failed, 0 skipped (172 before the 4 new audit tests) |
 | Frontend, ESLint, build, `npm audit`, `pip-audit`, secret scan, 2026-12-17 | 11 passed; 0 problems; OK; 0 vulnerabilities; none; no new findings |
-| Rehearsal tool self-test, 2026-12-17 (real PostgreSQL 17 + PostgREST, synthetic legacy vaults) | restore fingerprints match; 1 vault repaired, an owner-rotated vault left alone, 003 applied, kept data unchanged, repaired vaults still open. **Not yet run on the production backup** (needs the owner's passphrase) |
+| Rehearsal tool self-test, 2026-12-17 (real PostgreSQL 17 + PostgREST, synthetic legacy vaults) | restore fingerprints match; 1 vault repaired, an owner-rotated vault left alone, 003 applied, kept data unchanged, repaired vaults still open. Extended the same day: stops on a bad restore, blocks any non-local HTTP, and adds refusal, forced-failure, restore-after-003 and owner-rotated-vault checks: PASS |
+| **Rehearsal on the real production backup**, 2026-12-17 (`20261215-193909Z`, isolated PostgreSQL 17) | **PASS**: 4 vaults repaired, 9/9 entries decrypt, 003 applied, data to keep unchanged, rollback identical (RELEASE.md §F.2) |
+| **Read-only production audit**, 2026-12-17 | 11/11 permission checks; tables and schema identical to the backup; no anomalies; `sb_secret_` key works for REST and Storage |
+| Backend, frontend, ESLint, build, `npm audit` again, 2026-12-17, after the rehearsal tool changes | 176 passed, 0 skipped; 11 passed; 0 problems; OK; 0 vulnerabilities |
+| Staging health, 2026-12-17 (`dpl_BoBiBDCU…`) | READY, `bom1`; `/healthz` OK; `/api/health` `config_ok: true`; anonymous access redirected to the Vercel login |
 | Backend `pytest` (release candidate `15aa4da`, 2026-12-16, user-level Render-era variables removed from the environment) | **172 passed**, 0 failed, 0 skipped |
 | — `test_security_regressions` (S1–S17 incl. TOTP replay/oracle (S10) and Google-account binding (S8), every route's authorization, IDOR, share2 never deletable) | 57 |
 | — `test_flows` (registration incl. concurrent same name, unlock with TOTP enrolment, legacy unlock, wrong key, token binding/expiry) | 17 |

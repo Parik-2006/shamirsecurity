@@ -14,14 +14,16 @@ production deployment approval (§C).
 | Item | Status | Evidence |
 |---|---|---|
 | Containment: `002_rls_lockdown.sql`, `002b_storage_lockdown.sql` on production | Done (2026-12-10) | CONTAINMENT.md |
-| Render services | **Not fully suspended** (checked 2026-12-17): `-098` is suspended; `-709` (old backend), `-710` and `-1-aclh` (frontends) still answer, and `-710` was rebuilt 14 s after a `main` push on 2026-12-16, so its auto-deploy appears to be on. `-709` has only the anon key: a read of `shares` is refused (`42501 permission denied`), so the lockdown holds. **Owner: suspend all three and turn auto-deploy off** before the next `main` push | HTTP checks |
+| Render services | **All suspended** (2026-12-17): `-098`, `-709`, `-710`, `-1-aclh` and the older `shamirsecurity` host answer HTTP 503 `suspend-by-user`. Auto-deploy *off* is not visible from outside: owner to confirm | HTTP checks |
 | `001_additive.sql` on production | Executed manually; **verified PASS** 2026-12-15 19:39 UTC | §A.1 result |
 | RLS / permission lockdown | **Verified PASS** (all 12 checks) | §A.1 result |
 | Production backup + isolated restore test | **PASS** (backup `20261215-193909Z`, POST-MIGRATION-001). The earlier attempt `20261215-183758Z` failed only because of a tool defect, now fixed; both are kept | §A.1 result |
 | Data encrypted with a `DATA_ENCRYPTION_KEY` | **0 rows**: fresh `JWT_SECRET` / `DATA_ENCRYPTION_KEY` may be generated | §A.1 result |
-| `003_legacy_secret_cleanup.sql` | **Not run.** Needs affected-user remediation, a verified backup and separate approval | §F |
+| `003_legacy_secret_cleanup.sql` | **Not run on production.** Rehearsed on the real backup 2026-12-17: PASS (§F.2). Needs the repair, affected-user remediation, a fresh verified backup and separate approval | §F |
+| Production database audit | **PASS** 2026-12-17, read-only: all 6 tables (count + md5 + RLS) and the whole `public` schema, grants and functions are identical to backup `20261215-193909Z`; 11/11 permission checks; no orphaned or malformed rows | §F.2 |
+| Legacy vault audit | 2026-12-17: 4 of 6 vaults (every vault that has entries) need the share2 repair; 2 are empty, abandoned sign-ups. **No vault with entries passes the new app's Drive recovery until the repair** | §F.2 |
 | `main` / `security/vercel-migration` | Both at `e16db3b` on 2026-12-17; later commits go to `security/vercel-migration` only until the gate (§B). Since `928464c`: documentation, the Search Console file, `semver` 6.3.2 (build-time), and `regions: ["bom1"]` | `git log` |
-| Function region | **`bom1`** (Mumbai), next to both Supabase projects (staging ap-south-1; production inferred from its address, to be confirmed). From the default `iad1` every Supabase call got Cloudflare 526 and the backend failed closed | TESTING.md |
+| Function region | **`bom1`** (Mumbai), next to both Supabase projects (staging ap-south-1; production confirmed by its pooler host, 2026-12-17); set per deployment by `vercel.json`, the project default is still `iad1`). From the default `iad1` every Supabase call got Cloudflare 526 and the backend failed closed | TESTING.md |
 | Staging deployment | `dpl_BoBiBDCU…` (`15aa4da`, `bom1`) on the branch URL `shamirsecurity-git-secur-27df4b-…`; staging client, callback and database confirmed. Previous target `dpl_GaBEAi6…` (`d925227`) kept | TESTING.md |
 | GitHub CI | Green on every release-branch commit | GitHub Actions |
 | Public domain | Still serves the **previous** application (`/api/health` → 404). `main` pushes are *"Canceled by Ignored Build Step"* | HTTP check and GitHub commit status |
@@ -31,7 +33,7 @@ production deployment approval (§C).
 | Production env vars (§A.4) | **Done and verified 2026-12-16** (see §A.4 result): exactly the six required, all Production-only; nine obsolete ones removed | `vercel env list` |
 | Preview env vars | Six, all scoped to `security/vercel-migration`, staging values; not changed by this step. Note: Preview `JWT_SECRET`/`DATA_ENCRYPTION_KEY` were replaced on 2026-12-15 19:54–19:55 UTC (see §A.4 result) | `vercel env list` |
 | Google OAuth (§A.5) | Done by the owner; the client ID and callback are confirmed only by the first production sign-in (§D) | owner |
-| Supabase legacy API keys | **Deadline:** Supabase ends the legacy `anon`/`service_role` keys at the end of 2026. If Production still holds a legacy `service_role` key (starts with `eyJ`), **the released app stops working when Supabase ends them**, so this is a release-gate item (§B). Create the new keys, set Production (and Preview) `SUPABASE_SERVICE_ROLE_KEY` to the new `sb_secret_…` key (the app accepts it), then *disable the legacy keys*. That also invalidates the anon key in Git history and the possibly exposed server key (CONTAINMENT Step 4). Owner decision; not done | Supabase docs: *Migrating to publishable and secret API keys* |
+| Supabase legacy API keys | **Deadline:** Supabase ends the legacy `anon`/`service_role` keys at the end of 2026. If Production still holds a legacy `service_role` key (starts with `eyJ`), **the released app stops working when Supabase ends them**, so this is a release-gate item (§B). Create the new keys, set Production (and Preview) `SUPABASE_SERVICE_ROLE_KEY` to the new `sb_secret_…` key (the app accepts it), then *disable the legacy keys*. That also invalidates the anon key in Git history and the possibly exposed server key (CONTAINMENT Step 4). Owner decision; not done. 2026-12-17: production has `sb_secret_` keys and one was used successfully for the audit (REST and Storage), but **which key type Vercel Production holds is still unverified**: the variable is Sensitive, last changed 2026-12-11 | Supabase docs: *Migrating to publishable and secret API keys* |
 | Search Console verification file | Integrated (`frontend/public/google05f0b85c667049b9.html`); *Verify* after the production deployment | §A.5, §D |
 | Browser acceptance tests on staging | Automated UI audit 72/72 (TESTING.md). Steps needing Google sign-in, an authenticator or Drive: **owner, §E** | TESTING.md |
 
@@ -304,7 +306,7 @@ Owner (browser, one throwaway account `svtest-YYYYMMDD-1`, created only with app
 - [ ] Unlock + TOTP enrolment (Google step-up) → add, view, copy, edit, delete an entry
 - [ ] Same TOTP code twice → refused
 - [ ] Recovery → new file works; *Sign out everywhere* ends a second tab's session
-- [ ] One existing (legacy) vault: unlock with its old `local_share.enc` (read-only check)
+- [ ] **After the production repair (§F.1):** one existing (legacy) vault: unlock with its old `local_share.enc` (read-only check). Before the repair this fails with `KEY_MISMATCH`, which is expected
 - [ ] Existing data intact: counts from §A.1 unchanged except the throwaway account
 
 Then watch runtime logs for 48 h: 5xx, `redirect_uri_mismatch`, 429/503 spikes.
@@ -353,6 +355,33 @@ The audit acts on a stored legacy key only if it decrypts every entry and no ver
 Before 2026-12-17 it did not check this: run after an owner had rotated their key, `--repair-rotated`
 would have put share2 back on the old key and locked them out. There is no record of a write-mode run;
 `vault_accounts` was still empty in the 2026-12-15 backup.
+
+### F.2 Audit and rehearsal result (2026-12-17)
+
+Tools (local, Git-ignored): `audit-and-rehearse.ps1` runs `production_audit.py` (one `READ ONLY` transaction that
+ends in `ROLLBACK`, HTTP limited to GET) and then `rehearse.py`; `repair_diagnosis.py` reads only the backup.
+
+| Step, on the isolated restore of `20261215-193909Z` | Result |
+|---|---|
+| Checksum, decryption, dump hash, restore | all match the manifest; the run stops if they do not |
+| 003 without the approval date / before the backfill | refused, nothing changed |
+| share2 repair + `key_check` backfill | 4 `shares.share_data` values changed, 4 `vault_accounts` rows added, nothing else; a second run repairs nothing |
+| Vaults that open with the original file and with the Drive share | 0 of 4 before, 4 of 4 after; all 9 entries decrypt |
+| 003 with a forced error before `COMMIT` | rolled back completely |
+| 003 | 13 `pending_registrations` and 5 `recovery_sessions` rows deleted; shares, entries, TOTP, `vault_accounts`, schema and grants unchanged; a second run changes nothing |
+| `anon` / `authenticated` over HTTP (28 calls), before and after | all refused, `42501` |
+| Restore of the backup after 003 | identical to the manifest |
+| Vaults whose owner rotated the key (simulated, 4) | `KEY_ROTATED`; repair and backfill write nothing |
+
+**Cause of the mismatches:** each was made by a completed recovery in the old app, which replaced share2 but
+not the Drive share. The share read from Drive during those recoveries equals the original, so after the
+repair both the original file and Drive recovery work. **Limit of the repair:** it retires the newer file the
+old recovery handed out. From `003188a` on, that file had a hidden random password and was already unusable.
+Before it, the user chose the password, so one such file may work today; that owner is told to use the
+original file or Drive recovery.
+
+**Order:** release, then repair and backfill (approval), then the legacy-vault check in §D, then user
+notification, fresh backup, 003. After 003 the repair is only possible from the backup.
 
 `003_legacy_secret_cleanup.sql` runs only after: the release is live, the affected-user
 remediation (CONTAINMENT Step 3) is under way, a fresh verified backup exists, and a separate approval.
