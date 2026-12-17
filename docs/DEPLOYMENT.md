@@ -138,7 +138,9 @@ The ordered, step-by-step version for this release is [RELEASE.md](RELEASE.md).
       new columns present; `anon_executable_functions` lists no `sv_` function. (Supabase's own
       `rls_auto_enable` may appear: it `RETURNS event_trigger`, so Postgres refuses to call it directly
       and it can't be invoked through the API. It's harmless.)
-- [ ] Preview tests §4.6 all pass on the exact commit being promoted.
+- [ ] Preview tests §4.6 all pass on the commit being promoted, or on one whose deployed files are identical:
+      `git diff --stat <tested> <release> -- . ":!docs" ":!README.md" ":!backend/tests" ":!backend/scripts"` prints nothing
+      (those paths are not part of the running app).
 - [ ] `python -m pytest` green (including the Postgres migration tests) and `npm run build` green on that commit.
 - [x] Production env vars set (§2, production values; never the staging ones). Done 2026-12-16, RELEASE.md §A.4.
 - [x] Remove the legacy Production vars from the original project **before** promoting:

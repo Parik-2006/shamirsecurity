@@ -40,6 +40,10 @@ production deployment approval (§C).
 Build Step is in place, a `main` push builds nothing, so production cannot be rebuilt with the old
 Production variables.
 
+**Free-tier limitation:** Supabase pauses a free project after one week without activity and can restore it
+for up to one year. A paused database makes the app fail closed. Check the project is active before a
+release, and after quiet weeks.
+
 ## A. Before deployment (owner, in this order)
 
 ### A.0 Read the Vercel project state (dashboard, read-only) — done 2026-12-16 (see §0)
