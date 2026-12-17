@@ -8,8 +8,7 @@ existed before containment must be treated as compromised (see Step 3).
 
 **Update (2026-12-16):** `001_additive.sql` has also been applied to production (manually)
 and verified, together with the RLS lockdown, by an encrypted, restore-tested backup
-([RELEASE.md](RELEASE.md) §A.1). The patched application is not live yet, so production
-is still offline for users. Containment does **not** make previously exposed secrets safe:
+([RELEASE.md](RELEASE.md) §A.1). The patched application has been live since 2026-12-17. Containment does **not** make previously exposed secrets safe:
 Step 3 (per-user key rotation, TOTP re-enrolment, changing stored passwords at the services)
 still applies to every pre-containment vault, and `003` waits for it. Step 4 (legacy JWT key
 rotation) is still open.

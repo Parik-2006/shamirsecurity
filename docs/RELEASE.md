@@ -6,12 +6,13 @@ The single ordered runbook for taking the patched application live on
 
 ## 0. Current status (2026-12-18)
 
-**The new application is NOT live in production.** The application changed on 2026-12-18 (it refuses
-pre-containment vaults, and a one-time-code defect is fixed), so earlier staging browser results do not count for the
-release. The legacy vaults are removed (§F), `main` is at the release code, and the staged production
-build passes every check except one: the production Google client does not yet accept the recovery
-callback (§A.5). Promotion waits for that. The owner approved the release on 2026-12-18 and keeps all
-manual Google/authenticator tests for one session after promotion (§D).
+**The new application is live** on `https://shamirsecurity.vercel.app` since 2026-12-17 20:08 UTC
+(`dpl_78jCb8t7…`, code of `37d393c`), promoted with the owner's approval after all 36 staged checks passed.
+
+**Not yet tested with real people's tools:** Google sign-in, Drive and a real authenticator in a browser
+(§D, owner). The owner chose to do all of these in one session after promotion, so the staging browser
+tests (§E) were not repeated on this code. Open: the type of the Production Supabase key (§B), Render
+auto-deploy, GitHub branch protection, credential rotation (CONTAINMENT Step 4).
 
 | Item | Status | Evidence |
 |---|---|---|
@@ -24,27 +25,27 @@ manual Google/authenticator tests for one session after promotion (§D).
 | `003_legacy_secret_cleanup.sql` | **Not needed, do not run.** After the removal in §F nothing is left for it to change (rehearsed) | §F |
 | Removal of the six legacy vaults | **Done 2026-12-17 19:29 UTC**, owner-approved, verified: 37 rows deleted, structure and permissions identical | §F |
 | Production database audit | **PASS** 2026-12-17, read-only: all 6 tables (count + md5 + RLS) and the whole `public` schema, grants and functions are identical to backup `20261215-193909Z`; 11/11 permission checks; no orphaned or malformed rows | §F.2 |
-| `main` / `security/vercel-migration` | Both at `e16db3b` on 2026-12-17; later commits go to `security/vercel-migration` only until the gate (§B). Since `928464c`: documentation, the Search Console file, `semver` 6.3.2 (build-time), and `regions: ["bom1"]` | `git log` |
+| `main` / `security/vercel-migration` | Same commit. The live build is `37d393c`; later commits change documentation only | `git log` |
 | Function region | **`bom1`** (Mumbai), next to both Supabase projects (staging ap-south-1; production confirmed by its pooler host, 2026-12-17); set per deployment by `vercel.json`, the project default is still `iad1`). From the default `iad1` every Supabase call got Cloudflare 526 and the backend failed closed | TESTING.md |
 | Staging deployment | **2026-12-18:** `dpl_9A4hVQzY…` (`1da5660`, `bom1`) on the branch URL `shamirsecurity-git-secur-27df4b-…`; `/healthz` OK, `config_ok: true`, anonymous access redirected to the Vercel login. Previous target `dpl_BoBiBDCU…` (`15aa4da`) kept. No staging vault is refused by the new rule | TESTING.md |
 | GitHub CI | Green on every release-branch commit | GitHub Actions |
-| Public domain | Still serves the **previous** application (`/api/health` → 404). `main` pushes are *"Canceled by Ignored Build Step"* | HTTP check and GitHub commit status |
-| Vercel project settings (§A.0) | Read through the Vercel CLI API, 2026-12-16: Ignored Build Step is `exit 0` (**every** Git build is skipped, on all branches); production branch `main`; Deployment Protection *Standard* (`all_except_custom_domains`), password protection off | `vercel api /v9/projects`, `vercel project protection` |
-| Production domain | `shamirsecurity.vercel.app` → `dpl_Bh8SN…` (old `003188a`, 2026-04-05). Production builds of `928464c` and `a3bb79a` are CANCELED, never aliased; no production deployment of the new code exists | `vercel api` deployments + alias |
+| Public domain | Serves the new application | §D |
+| Vercel project settings (§A.0) | Read through the Vercel CLI API, 2026-12-16: Ignored Build Step was `exit 0` until the release; since 2026-12-18 it is the A.6 command; production branch `main`; Deployment Protection *Standard* (`all_except_custom_domains`), password protection off | `vercel api /v9/projects`, `vercel project protection` |
+| Production domain | `shamirsecurity.vercel.app` → `dpl_78jCb8t7…`. The previous `dpl_Bh8SN…` (old, vulnerable `003188a`) must never be promoted or rolled back to | `vercel inspect` |
 | Previews (incl. `git-main` alias) | Protected (redirect to Vercel login) | HTTP check 2026-12-15 |
 | Production env vars (§A.4) | **Done and verified 2026-12-16** (see §A.4 result): exactly the six required, all Production-only; nine obsolete ones removed | `vercel env list` |
 | Preview env vars | Six, all scoped to `security/vercel-migration`, staging values; not changed by this step. Note: Preview `JWT_SECRET`/`DATA_ENCRYPTION_KEY` were replaced on 2026-12-15 19:54–19:55 UTC (see §A.4 result) | `vercel env list` |
-| Google OAuth (§A.5) | **BLOCKS PROMOTION (2026-12-18):** Google answers `redirect_uri_mismatch` for `https://shamirsecurity.vercel.app/api/recovery/callback`. The registration callback is accepted. Recovery, authenticator setup and key rotation all use the recovery callback | `release_check.py`, §C.3 |
-| Staged production build | `dpl_78jCb8t7…` (`37d393c`, `bom1`), not on the public domain. 36 of 37 checks pass: configuration, database, security headers, API authorization, retired routes, production Google client | §C.3 |
+| Google OAuth (§A.5) | Both production callbacks are registered (2026-12-17). For the first hour Google's servers disagreed about the new recovery callback: accepted in 50 of 60 requests, then 34 of 36; registration always. A `redirect_uri_mismatch` in that time is this delay: try again. If it still happens a day later, check the client | repeated requests to Google |
+| Production deployment | **Live**: `dpl_78jCb8t7…`, `bom1`. Staged: 36/36. Public domain: all checks pass apart from the Google delay above. 132 screens (Chrome, Firefox, WebKit; 4 sizes; API stubbed) without a problem. Runtime logs of the first hour: no errors, no secrets | §D, TESTING.md |
 | Release code on the hosted production database | **PASS 17/17** (2026-12-18, only Google simulated, disposable account removed afterwards): registration, entries, authenticator codes, recovery, key rotation, sign-out, old-format vault refused | TESTING.md |
 | Supabase legacy API keys | **Deadline:** Supabase ends the legacy `anon`/`service_role` keys at the end of 2026. If Production still holds a legacy `service_role` key (starts with `eyJ`), **the released app stops working when Supabase ends them**, so this is a release-gate item (§B). Create the new keys, set Production (and Preview) `SUPABASE_SERVICE_ROLE_KEY` to the new `sb_secret_…` key (the app accepts it), then *disable the legacy keys*. That also invalidates the anon key in Git history and the possibly exposed server key (CONTAINMENT Step 4). Owner decision; not done. 2026-12-17: production has `sb_secret_` keys and one was used successfully for the audit (REST and Storage), but **which key type Vercel Production holds is still unverified**: the variable is Sensitive, last changed 2026-12-11 | Supabase docs: *Migrating to publishable and secret API keys* |
 | Search Console verification file | Integrated (`frontend/public/google05f0b85c667049b9.html`); *Verify* after the production deployment | §A.5, §D |
 | Browser acceptance tests on staging | Automated UI audit 72/72 (TESTING.md). Steps needing Google sign-in, an authenticator or Drive: **owner, §E** | TESTING.md |
 
 **Branch rule:** `main` follows `security/vercel-migration` by fast-forward only
-(`git push origin security/vercel-migration:main`; no merge, no force). While the current Ignored
-Build Step is in place, a `main` push builds nothing, so production cannot be rebuilt with the old
-Production variables.
+(`git push origin security/vercel-migration:main`; no merge, no force). **Since 2026-12-18 a push to
+`main` builds and goes live automatically** (A.6), so push only commits whose CI is green on
+`security/vercel-migration`.
 
 **Free-tier limitation:** Supabase pauses a free project after one week without activity and can restore it
 for up to one year. A paused database makes the app fail closed. Check the project is active before a
@@ -254,11 +255,11 @@ Every row must be PASS, with evidence, before the owner's explicit approval.
 | Production `SUPABASE_SERVICE_ROLE_KEY` is an `sb_secret_…` key, or the owner accepts in writing that a legacy key stops working at the end of 2026 | owner (key type only, never the value) |
 | Every Render service suspended, auto-deploy off | HTTP 503 `suspend-by-user` on all four |
 | OAuth A.5 done (redirect URIs, branding, published) | console |
-| Ignored Build Step: currently `exit 0` (all Git builds skipped); production is staged with the CLI (§C), so A.6 can stay as is | `vercel api` |
+| Ignored Build Step: `exit 0` until promotion, then the A.6 command | done 2026-12-18 |
 | Legacy-vault protection, code: pre-containment vaults refused everywhere | **PASS** 2026-12-18, `test_legacy_takeover.py` |
 | Legacy-vault removal executed on production and verified (§F) | **PASS** 2026-12-17 19:29 UTC |
-| Google accepts **both** production callbacks, asked from Google itself and not only confirmed in the console | registration PASS; recovery **OPEN** |
-| Staging browser tests §E done | owner confirmation |
+| Google accepts **both** production callbacks, asked from Google itself and not only confirmed in the console | **PASS** 2026-12-17 20:08 UTC, on the staged build just before promotion |
+| Staging browser tests §E done | **Not repeated on this code.** The owner moved all manual tests to one session after promotion (§D) |
 | Backend + frontend regression green on the exact commit; GitHub CI green | TESTING.md, Actions |
 | `main` and `security/vercel-migration` point to the same approved commit | `git rev-parse` |
 
@@ -300,15 +301,16 @@ only. At the gate, `main` is fast-forwarded to the approved commit (no merge com
 ## D. Production smoke test
 
 Automated (Claude, public, read-only):
-- [ ] `/`, `/privacy`, `/terms`, `/brand/logo-480.webp`, JS/CSS assets → 200 without login
+Result 2026-12-17 20:09 UTC: all PASS (`release_check.py`); *Verify* in Search Console is still to be clicked.
+- [x] `/`, `/privacy`, `/terms`, `/brand/logo-480.webp`, JS/CSS assets → 200 without login
 - [ ] `/google05f0b85c667049b9.html` → 200, body exactly `google-site-verification: google05f0b85c667049b9.html` (not the SPA); then click *Verify* in Search Console
-- [ ] `/healthz` → `OK`; `/api/health` → `{"status":"ok","config_ok":true}` (no other data)
-- [ ] Security headers: `X-Content-Type-Options`, `Referrer-Policy`, `X-Frame-Options`,
+- [x] `/healthz` → `OK`; `/api/health` → `{"status":"ok","config_ok":true}` (no other data)
+- [x] Security headers: `X-Content-Type-Options`, `Referrer-Policy`, `X-Frame-Options`,
       `Permissions-Policy`, `Strict-Transport-Security`; `/api/*` `Cache-Control: no-store`
-- [ ] CORS: a foreign `Origin` gets no `Access-Control-Allow-Origin`
-- [ ] Vault APIs without a token → 401; retired routes (`/api/login`, …) → 410
-- [ ] Google redirect: production `client_id`, production callback
-- [ ] A preview URL still redirects to the Vercel login
+- [x] CORS: a foreign `Origin` gets no `Access-Control-Allow-Origin`
+- [x] Vault APIs without a token → 401; retired routes (`/api/login`, …) → 410
+- [x] Google redirect: production `client_id`, production callbacks (recovery: see §0)
+- [x] A preview URL still redirects to the Vercel login
 
 Owner (browser, one throwaway account `svtest-YYYYMMDD-1`, created only with approval):
 - [ ] Register → Google → Drive `<username>_share1.txt` created → `local_share.enc` downloaded
@@ -398,7 +400,7 @@ superseded by F.1; details are in the Git history of this file (`550d058`). Iden
 proves that nothing changed since that backup; integrity before the containment (2026-12-10) cannot be
 proven, because the anon key could write then.
 
-## G. Render retirement (after 7 stable days; each step a separate approval)
+## G. Render retirement (approved 2026-12-18; not before 2026-12-24 20:08 UTC, and only after 7 stable days)
 
 1. Remove the Render redirect URIs from the production OAuth client.
 2. Delete the suspended Render services (they only ever held the anon key; nothing to migrate).

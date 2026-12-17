@@ -1,8 +1,8 @@
 # ShamirSecurity: security model and remediation record
 
-Status (2026-12-18): every finding below is fixed on the release branch and covered by the
-automated suite ([TESTING.md](TESTING.md)). The fixes protect users only once the release is
-live in production ([RELEASE.md](RELEASE.md)). The pre-containment vaults were removed on 2026-12-17
+Status (2026-12-18): every finding below is fixed and covered by the
+automated suite ([TESTING.md](TESTING.md)). The fixes have been live in
+production since 2026-12-17 ([RELEASE.md](RELEASE.md)). The pre-containment vaults were removed on 2026-12-17
 ([RELEASE.md](RELEASE.md) §F). Open: rotation of the Supabase server and legacy JWT keys ([CONTAINMENT.md](CONTAINMENT.md) Step 4), which is **unresolved**.
 
 ## Architecture (after remediation)

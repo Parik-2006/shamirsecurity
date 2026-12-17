@@ -24,7 +24,10 @@ Last full run: 2026-12-18 (208 backend, 11 frontend), on the code that refuses p
 | **Fresh production backup**, 2026-12-17 19:08 UTC (`pre-legacy-cleanup/20261217-190808Z`) | **PASS**: 11/11 permission checks, 6 vaults / 9 entries / 13 / 5 / 4, Storage included, isolated restore identical; every table identical to the backup of 2026-12-15 |
 | **Cleanup rehearsal on that backup**, 2026-12-17 19:13 UTC (isolated PostgreSQL 17 + PostgREST, the real application, simulated Google) | **PASS, 28/28**: RELEASE.md §F |
 | **Release code on the hosted production database**, 2026-12-18 (only Google simulated; one disposable account, removed) | **17/17**, incl. the fixed single-use code check, recovery, key rotation and refusal of an old-format vault |
-| **Staged production build** `dpl_78jCb8t7…`, 2026-12-18 | 36/37. The failure is in the Google console, not in the code: the recovery callback is not registered (RELEASE.md §A.5) |
+| **Staged production build** `dpl_78jCb8t7…`, 2026-12-17 20:08 UTC | **36/36**. The first run failed on one item: the recovery callback was not registered in the Google console |
+| **Live site** after promotion | `release_check.py`: all pass except that Google answered one recovery request with `redirect_uri_mismatch` while its servers were still updating (RELEASE.md §0) |
+| **Live site, browser audit** (Chrome, Firefox, WebKit; 1440, 768, 390, 320 px; API stubbed) | 132/132 screens: no overflow, no page error, Help button and tutorial work |
+| **Real Google sign-in, Drive and authenticator on the live site** | **Not done**: owner, RELEASE.md §D |
 | Defect found by the rehearsal | `verify_totp` used an `or=` filter on its update. PostgREST 12.2.3 returns no row for that although it stores the change, so every correct code was answered "already used". Fixed with a compare-and-set. Whether the hosted version is affected is unknown; the in-memory fake hid it |
 | Backend `pytest`, 2026-12-17, after the audit-script fix | **176 passed**, 0 failed, 0 skipped (172 before the 4 new audit tests) |
 | Frontend, ESLint, build, `npm audit`, `pip-audit`, secret scan, 2026-12-17 | 11 passed; 0 problems; OK; 0 vulnerabilities; none; no new findings |

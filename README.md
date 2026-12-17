@@ -109,12 +109,9 @@ Developed as part of the **Main Experiential Learning (EL)** curriculum at **R V
 
 ## 🚀 Release & Deployment
 
-**Status: release candidate, not yet live.** The patched application (React SPA + Flask on one
-Vercel project) has passed CI and runs on a protected staging preview. `main` already contains
-it, but the public URL [`https://shamirsecurity.vercel.app`](https://shamirsecurity.vercel.app)
-still serves the previous application until the production configuration, backup verification
-and release approval in [`docs/RELEASE.md`](docs/RELEASE.md) are complete. The old Render
-services are being retired and are never a rollback target.
+**Status: live** at [`https://shamirsecurity.vercel.app`](https://shamirsecurity.vercel.app) since
+17 December 2026 (React SPA + Flask on one Vercel project, Supabase database). The old Render services
+are suspended, will be deleted, and are never a rollback target.
 
 | Document | Contents |
 |---|---|

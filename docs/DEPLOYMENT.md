@@ -6,11 +6,9 @@ existing Google OAuth client. Render gets retired after a verified cutover.
 
 Everything below that changes a live system is an **approval gate**.
 
-**Status (2026-12-15):** staging isolation (§4a) and the protected preview (§4) are in place and
-working. In production, containment (`002`/`002b`) and `001` have been applied and the production
-environment variables are set. Render is only partly suspended (RELEASE.md §0). The production
-deployment is **not done yet**: the public domain still serves the previous application. The current, ordered checklist is
-[RELEASE.md](RELEASE.md); §5 below is the summary.
+**Status (2026-12-18):** live on `https://shamirsecurity.vercel.app` since 2026-12-17. Pushes to `main`
+go live automatically, pushes to `security/vercel-migration` build a protected preview (RELEASE.md §A.6).
+Render is suspended and is retired after seven stable days. Status and evidence: [RELEASE.md](RELEASE.md) §0.
 
 ## 0. Free-tier fit
 
@@ -133,7 +131,7 @@ uses the **staging** project (§4a), never production.
 The ordered, step-by-step version for this release is [RELEASE.md](RELEASE.md).
 
 - [x] Containment done and verified (000 Query A clean).
-- [ ] All Render services **suspended**, auto-deploy off (2026-12-17: only `-098` is).
+- [ ] All Render services **suspended** (verified 2026-12-17), auto-deploy off (owner to confirm).
 - [x] `001` applied to production *(executed manually; verified PASS with an encrypted, restore-tested backup on 2026-12-15: RELEASE.md §A.1)*. Re-run Query A: `vault_accounts`, `sv_rate_limits`,
       new columns present; `anon_executable_functions` lists no `sv_` function. (Supabase's own
       `rls_auto_enable` may appear: it `RETURNS event_trigger`, so Postgres refuses to call it directly
@@ -149,7 +147,7 @@ The ordered, step-by-step version for this release is [RELEASE.md](RELEASE.md).
       `VITE_API_URL` (would point the browser at Render),
       and the unused `SUPABASE_KEY`, `FLASK_SECRET_KEY`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`,
       `GOOGLE_CREDENTIALS_B64`. Every var must target one environment only (no shared Preview/Production).
-- [ ] Production redirect URIs added to the **existing** OAuth client.
+- [x] Production redirect URIs added to the **existing** OAuth client.
 - [ ] Production consent screen (existing project, *approval*): App name matches the homepage,
       homepage `https://shamirsecurity.vercel.app/`, privacy `…/privacy`, terms `…/terms`,
       authorized domain `shamirsecurity.vercel.app`, support/developer email set. All requested scopes
@@ -157,7 +155,7 @@ The ordered, step-by-step version for this release is [RELEASE.md](RELEASE.md).
       verification applies. Consider dropping the unused `userinfo.email`/`userinfo.profile` first.
 - [x] `main` fast-forwarded to the release commit `928464c` (2026-12-11). The public domain did
       **not** change; find out why before any further push to `main` (RELEASE.md §A.0).
-- [ ] A **new** production build made after the production variables are set, verified, then
+- [x] (2026-12-17) A **new** production build made after the production variables are set, verified, then
       **promoted** *(approval)*. Never promote a build made with the old variables. Smoke test: RELEASE.md §D.
 - [ ] Update every public link (README, GitHub "website", anything shared) to the Vercel URL.
 - [ ] Monitor Vercel runtime logs for 48 h (5xx, `redirect_uri_mismatch`, 429/503 spikes).
