@@ -237,3 +237,69 @@ def test_failed_registration_logs_stage_but_no_secrets(client, google, fake_db, 
 def test_noisy_loggers_are_quiet():
     for name in ("werkzeug", "httpx"):
         assert logging.getLogger(name).getEffectiveLevel() >= logging.WARNING
+
+# --- first production sign-in: Google refused the stored client secret ---------------
+REAL_FLOW = svapp.get_google_flow                 # captured before any fixture patches it
+GOOGLE_INVALID_CLIENT = {"error": "invalid_client", "error_description": "The provided client secret is invalid."}
+
+def use_real_flow_with_bad_secret(monkeypatch):
+    """The real google-auth/oauthlib code path; only the HTTP answer is simulated."""
+    import requests
+    import requests_oauthlib
+    sent = []
+
+    class Session(requests_oauthlib.OAuth2Session):
+        def request(self, method, url, *a, **k):
+            sent.append(url)
+            resp = requests.Response()
+            resp.status_code = 401
+            resp.headers["Content-Type"] = "application/json"
+            resp._content = json.dumps(GOOGLE_INVALID_CLIENT).encode()
+            resp.request = requests.Request(method, url).prepare()
+            return resp
+    monkeypatch.setattr(requests_oauthlib, "OAuth2Session", Session)
+    monkeypatch.setattr(svapp, "get_google_flow", REAL_FLOW)
+    return sent
+
+def test_invalid_client_secret_is_reported_as_a_server_fault(client, google, fake_db, monkeypatch, caplog):
+    reg_id = start_registration(client, google)
+    sent = use_real_flow_with_bad_secret(monkeypatch)
+    uploads = []
+    monkeypatch.setattr(svapp, "drive_upload_share1", lambda *a: uploads.append(a))
+    with caplog.at_level(logging.INFO):
+        cb = callback(client, reg_id, code="one-time-code-123")
+    assert sent, "the real token request was not exercised"
+    assert cb.headers["Location"].endswith("/auth-success?error=OAUTH_CLIENT_INVALID")
+    assert uploads == []
+    assert_nothing_left(fake_db, reg_id, "newuser01")
+    assert "invalid_client" in caplog.text
+    secret = svapp.cfg()["google_creds"]
+    secret = (secret.get("web") or secret.get("installed"))["client_secret"]
+    assert secret not in caplog.text and "one-time-code-123" not in caplog.text
+
+def test_invalid_client_secret_in_recovery(client, google, fake_db, monkeypatch):
+    register(client, google, username="newuser01")
+    r = client.post("/api/recovery/init", json={"username": "newuser01", "nonce": NONCE}).get_json()
+    rid = urllib.parse.parse_qs(urllib.parse.urlparse(r["auth_url"]).query)["state"][0]
+    use_real_flow_with_bad_secret(monkeypatch)
+    cb = client.get(f"/api/recovery/callback?state={urllib.parse.quote(rid)}&code=x1")
+    assert "recovery_error=OAUTH_CLIENT_INVALID" in cb.headers["Location"]
+    assert len(fake_db.rows("shares", username="newuser01")) == 1       # the vault is untouched
+
+def test_vercel_access_log_hides_oauth_codes(env, capsys):
+    import importlib.util
+    import pathlib
+    from http.server import BaseHTTPRequestHandler
+    before = BaseHTTPRequestHandler.log_message
+    path = pathlib.Path(svapp.__file__).resolve().parent.parent / "api" / "index.py"
+    spec = importlib.util.spec_from_file_location("vercel_entry", path)
+    try:
+        spec.loader.exec_module(importlib.util.module_from_spec(spec))
+        h = BaseHTTPRequestHandler.__new__(BaseHTTPRequestHandler)
+        h.client_address = ("127.0.0.1", 1)
+        h.log_message('"%s" %s %s', "GET /api/google/callback?state=STATE1&iss=x&code=4/CODE1&scope=s HTTP/1.1", "302", "-")
+    finally:
+        BaseHTTPRequestHandler.log_message = before
+    err = capsys.readouterr().err
+    assert "/api/google/callback" in err and "302" in err
+    assert "STATE1" not in err and "CODE1" not in err

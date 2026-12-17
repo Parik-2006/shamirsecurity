@@ -753,6 +753,22 @@ def get_google_flow(recovery=False):
     return flow
 
 
+def exchange_code(flow, code, code_verifier=None):
+    """Swap Google's one-time code for tokens. Google refusing *our* client id/secret is a server
+    configuration fault that no retry can fix, so it gets its own code instead of a generic failure."""
+    from oauthlib.oauth2.rfc6749.errors import InvalidClientError
+    try:
+        if code_verifier:
+            flow.fetch_token(code=code, code_verifier=code_verifier)
+        else:
+            flow.fetch_token(code=code)
+    except InvalidClientError:
+        log.error("google token exchange refused: invalid_client. The client secret in "
+                  "GOOGLE_CREDENTIALS_JSON is not valid for this OAuth client")
+        raise ApiError("Google sign-in is not available right now.", 503, "OAUTH_CLIENT_INVALID") from None
+    return flow.credentials
+
+
 def google_client_id():
     c = cfg()["google_creds"]
     return (c.get("web") or c.get("installed"))["client_id"]
@@ -982,12 +998,7 @@ def google_callback():
         secret = decrypt_at_rest(reg["secret_enc"])
 
         stage = "token_exchange"
-        flow = get_google_flow()
-        if reg.get("code_verifier"):
-            flow.fetch_token(code=code, code_verifier=reg["code_verifier"])
-        else:
-            flow.fetch_token(code=code)
-        credentials = flow.credentials
+        credentials = exchange_code(get_google_flow(), code, reg.get("code_verifier"))
         stage = "identity"
         google_sub, _email = verified_google_identity(credentials)
         require_drive_scope(credentials)
@@ -1338,12 +1349,7 @@ def recovery_callback():
             return fail("SESSION_EXPIRED")
         username = sess["username"]
 
-        flow = get_google_flow(recovery=True)
-        if sess.get("code_verifier"):
-            flow.fetch_token(code=code, code_verifier=sess["code_verifier"])
-        else:
-            flow.fetch_token(code=code)
-        credentials = flow.credentials
+        credentials = exchange_code(get_google_flow(recovery=True), code, sess.get("code_verifier"))
         google_sub, _email = verified_google_identity(credentials)
         require_drive_scope(credentials)
         if is_stepup:

@@ -6,6 +6,7 @@ import { loadPending, clearPending, setVaultSession } from '../session';
 
 const STEPUP_ERRORS = {
   GOOGLE_DENIED: 'Google sign-in was cancelled. Nothing was changed.',
+  OAUTH_CLIENT_INVALID: "Google sign-in isn't available for this app right now. Nothing was changed. Please try again later.",
   GOOGLE_ACCOUNT_MISMATCH: 'That Google account does not hold this vault\'s share. Nothing was changed.',
   ROTATION_CONFLICT: 'The vault changed during key rotation, so nothing was changed. Please try again.',
   SESSION_EXPIRED: 'The confirmation took too long. Please start again.',

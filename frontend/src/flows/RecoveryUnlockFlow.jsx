@@ -95,6 +95,7 @@ const RECOVERY_ERRORS = {
   SHARE1_NOT_FOUND: 'No recovery share was found in that Google Drive. Sign in with the account you used when creating the vault.',
   OAUTH_NO_IDENTITY: 'Google did not confirm your identity. Please try again.',
   RECOVERY_FAILED: 'Recovery failed. Please try again.',
+  OAUTH_CLIENT_INVALID: "Google sign-in isn't available for this app right now. Nothing was changed. Please try again later.",
   DRIVE_API_DISABLED: "Google Drive isn't available for this app right now, so nothing was saved. Please try again later or contact support.",
   DRIVE_PERMISSION_MISSING: "Google Drive access wasn't granted. Start again and tick the Google Drive permission on Google's screen.",
   DRIVE_QUOTA_EXCEEDED: "Your Google Drive is full. Free up some space and start again.",
