@@ -8,8 +8,10 @@ The single ordered runbook for taking the patched application live on
 
 **The new application is NOT live in production.** The application changed on 2026-12-18 (it refuses
 pre-containment vaults, and a one-time-code defect is fixed), so earlier staging browser results do not count for the
-release. Next: the owner's approval of the legacy-vault removal (§F), the staging browser tests (§E),
-then the production deployment approval (§C).
+release. The legacy vaults are removed (§F), `main` is at the release code, and the staged production
+build passes every check except one: the production Google client does not yet accept the recovery
+callback (§A.5). Promotion waits for that. The owner approved the release on 2026-12-18 and keeps all
+manual Google/authenticator tests for one session after promotion (§D).
 
 | Item | Status | Evidence |
 |---|---|---|
@@ -20,7 +22,7 @@ then the production deployment approval (§C).
 | Production backup + isolated restore test | **PASS** (backup `20261215-193909Z`, POST-MIGRATION-001). The earlier attempt `20261215-183758Z` failed only because of a tool defect, now fixed; both are kept | §A.1 result |
 | Data encrypted with a `DATA_ENCRYPTION_KEY` | **0 rows**: fresh `JWT_SECRET` / `DATA_ENCRYPTION_KEY` may be generated | §A.1 result |
 | `003_legacy_secret_cleanup.sql` | **Not needed, do not run.** After the removal in §F nothing is left for it to change (rehearsed) | §F |
-| Removal of the six legacy vaults | **Rehearsed PASS (28/28), NOT executed.** Waits for the owner's explicit approval | §F |
+| Removal of the six legacy vaults | **Done 2026-12-17 19:29 UTC**, owner-approved, verified: 37 rows deleted, structure and permissions identical | §F |
 | Production database audit | **PASS** 2026-12-17, read-only: all 6 tables (count + md5 + RLS) and the whole `public` schema, grants and functions are identical to backup `20261215-193909Z`; 11/11 permission checks; no orphaned or malformed rows | §F.2 |
 | `main` / `security/vercel-migration` | Both at `e16db3b` on 2026-12-17; later commits go to `security/vercel-migration` only until the gate (§B). Since `928464c`: documentation, the Search Console file, `semver` 6.3.2 (build-time), and `regions: ["bom1"]` | `git log` |
 | Function region | **`bom1`** (Mumbai), next to both Supabase projects (staging ap-south-1; production confirmed by its pooler host, 2026-12-17); set per deployment by `vercel.json`, the project default is still `iad1`). From the default `iad1` every Supabase call got Cloudflare 526 and the backend failed closed | TESTING.md |
@@ -32,7 +34,9 @@ then the production deployment approval (§C).
 | Previews (incl. `git-main` alias) | Protected (redirect to Vercel login) | HTTP check 2026-12-15 |
 | Production env vars (§A.4) | **Done and verified 2026-12-16** (see §A.4 result): exactly the six required, all Production-only; nine obsolete ones removed | `vercel env list` |
 | Preview env vars | Six, all scoped to `security/vercel-migration`, staging values; not changed by this step. Note: Preview `JWT_SECRET`/`DATA_ENCRYPTION_KEY` were replaced on 2026-12-15 19:54–19:55 UTC (see §A.4 result) | `vercel env list` |
-| Google OAuth (§A.5) | Done by the owner; the client ID and callback are confirmed only by the first production sign-in (§D) | owner |
+| Google OAuth (§A.5) | **BLOCKS PROMOTION (2026-12-18):** Google answers `redirect_uri_mismatch` for `https://shamirsecurity.vercel.app/api/recovery/callback`. The registration callback is accepted. Recovery, authenticator setup and key rotation all use the recovery callback | `release_check.py`, §C.3 |
+| Staged production build | `dpl_78jCb8t7…` (`37d393c`, `bom1`), not on the public domain. 36 of 37 checks pass: configuration, database, security headers, API authorization, retired routes, production Google client | §C.3 |
+| Release code on the hosted production database | **PASS 17/17** (2026-12-18, only Google simulated, disposable account removed afterwards): registration, entries, authenticator codes, recovery, key rotation, sign-out, old-format vault refused | TESTING.md |
 | Supabase legacy API keys | **Deadline:** Supabase ends the legacy `anon`/`service_role` keys at the end of 2026. If Production still holds a legacy `service_role` key (starts with `eyJ`), **the released app stops working when Supabase ends them**, so this is a release-gate item (§B). Create the new keys, set Production (and Preview) `SUPABASE_SERVICE_ROLE_KEY` to the new `sb_secret_…` key (the app accepts it), then *disable the legacy keys*. That also invalidates the anon key in Git history and the possibly exposed server key (CONTAINMENT Step 4). Owner decision; not done. 2026-12-17: production has `sb_secret_` keys and one was used successfully for the audit (REST and Storage), but **which key type Vercel Production holds is still unverified**: the variable is Sensitive, last changed 2026-12-11 | Supabase docs: *Migrating to publishable and secret API keys* |
 | Search Console verification file | Integrated (`frontend/public/google05f0b85c667049b9.html`); *Verify* after the production deployment | §A.5, §D |
 | Browser acceptance tests on staging | Automated UI audit 72/72 (TESTING.md). Steps needing Google sign-in, an authenticator or Drive: **owner, §E** | TESTING.md |
@@ -252,7 +256,8 @@ Every row must be PASS, with evidence, before the owner's explicit approval.
 | OAuth A.5 done (redirect URIs, branding, published) | console |
 | Ignored Build Step: currently `exit 0` (all Git builds skipped); production is staged with the CLI (§C), so A.6 can stay as is | `vercel api` |
 | Legacy-vault protection, code: pre-containment vaults refused everywhere | **PASS** 2026-12-18, `test_legacy_takeover.py` |
-| Legacy-vault removal executed on production and verified (§F) | OPEN: owner approval |
+| Legacy-vault removal executed on production and verified (§F) | **PASS** 2026-12-17 19:29 UTC |
+| Google accepts **both** production callbacks, asked from Google itself and not only confirmed in the console | registration PASS; recovery **OPEN** |
 | Staging browser tests §E done | owner confirmation |
 | Backend + frontend regression green on the exact commit; GitHub CI green | TESTING.md, Actions |
 | `main` and `security/vercel-migration` point to the same approved commit | `git rev-parse` |
@@ -283,7 +288,9 @@ only. At the gate, `main` is fast-forwarded to the approved commit (no merge com
    `https://shamirsecurity.vercel.app/api/google/callback`. Reading the redirect needs one
    `/api/register/init` call with a throwaway username: it writes one `pending_registrations` row in
    production (no account, no Drive file; scrubbed after an hour) and is part of the deployment approval.
-   A database error here (e.g. `RATE_LIMITER_UNAVAILABLE`) stops the release.
+   A database error here (e.g. `RATE_LIMITER_UNAVAILABLE`) stops the release. Open the Google address
+   returned by `/api/register/init` **and** by `/api/recovery/init`: a `redirect_uri_mismatch` page stops
+   it too. `backups\tools\release_check.py <url> [--vercel]` (local tool) does all of this step.
 4. `npx vercel@latest promote <url>`; then set A.6 to the release command if it was held.
 5. Run §D, then protect `main` on GitHub (free for public repositories): require the status checks
    `backend` and `frontend`, include administrators, block force pushes and deletion. Do **not** require
@@ -375,13 +382,14 @@ without a PASS rehearsal of the same file (sha256 `8cbc5dbd…`) on the same bac
 | Afterwards | the 28 `anon`/`authenticated` calls refused; rate limiter works; a new account registers, enrols and unlocks; all six old names can be registered again and get independent keys; the leaked material opens none of them |
 | Restoring the backup | brings back the exact original state |
 
-**Status: not executed on production.** Order: explicit owner approval, `legacy_cleanup.py execute`
-(it checks production against the backup first, and verifies the result in a read-only transaction),
-then record the result here.
+**Status: executed on production 2026-12-17 19:29 UTC** after the owner's explicit approval, with the
+rehearsed file. Production was identical to the backup immediately before. Verified afterwards in a
+read-only transaction: all six tables exist and are empty with RLS on; structure, functions, grants and
+migration 001 identical; 11/11 permission checks pass; Storage unchanged.
 
 **Migration 003 is superseded.** After the removal its impact query reports 0 for every item. The share2
-repair, the `key_check` backfill and the affected-user notification are cancelled with it, provided the
-owner confirms that all six vaults are their own test accounts.
+repair, the `key_check` backfill and the affected-user notification are cancelled with it: the owner
+confirmed that all six vaults were their own test accounts.
 
 ### F.2 Earlier results (2026-12-17)
 

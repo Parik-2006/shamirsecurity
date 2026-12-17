@@ -2,9 +2,8 @@
 
 Status (2026-12-18): every finding below is fixed on the release branch and covered by the
 automated suite ([TESTING.md](TESTING.md)). The fixes protect users only once the release is
-live in production ([RELEASE.md](RELEASE.md)). Open, separately approved items: removal of the
-pre-containment vaults ([RELEASE.md](RELEASE.md) §F) and rotation of the Supabase server and
-legacy JWT keys ([CONTAINMENT.md](CONTAINMENT.md) Step 4), which is **unresolved**.
+live in production ([RELEASE.md](RELEASE.md)). The pre-containment vaults were removed on 2026-12-17
+([RELEASE.md](RELEASE.md) §F). Open: rotation of the Supabase server and legacy JWT keys ([CONTAINMENT.md](CONTAINMENT.md) Step 4), which is **unresolved**.
 
 ## Architecture (after remediation)
 

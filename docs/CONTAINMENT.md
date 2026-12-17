@@ -146,8 +146,8 @@ Each numbered step needs the owner's explicit approval.
 
 ## Step 3: treat existing secrets as compromised (after containment)
 
-**Superseded on 2026-12-18 for this project.** The owner chose to remove the pre-containment vaults
-instead of migrating them ([RELEASE.md](RELEASE.md) §F), and the application now refuses any such
+**Superseded on 2026-12-18 for this project.** The pre-containment vaults were the owner's own test
+accounts and have been removed from production instead of migrated ([RELEASE.md](RELEASE.md) §F), and the application now refuses any such
 vault ([SECURITY.md](SECURITY.md), "Legacy vaults: one rule"). The repair, the `key_check` backfill
 and `003` are therefore not needed. What still holds from the text below: the old data is
 compromised for good, and passwords that were stored in those vaults must be changed at the services.
