@@ -1,7 +1,6 @@
 # Test evidence
 
-Last full run: 2026-12-15, release code `928464c` (later commits change only documentation
-and test-file comments). CI runs the same backend and frontend suites on every push to
+Last full run: 2026-12-17 (176 backend, 11 frontend; application code unchanged since `15aa4da`). CI runs the same backend and frontend suites on every push to
 `main` and `security/vercel-migration` (`.github/workflows/ci.yml`).
 
 ## How each kind of test reaches the system
@@ -19,6 +18,9 @@ and test-file comments). CI runs the same backend and frontend suites on every p
 
 | Suite | Result |
 |---|---|
+| Backend `pytest`, 2026-12-17, after the audit-script fix | **176 passed**, 0 failed, 0 skipped (172 before the 4 new audit tests) |
+| Frontend, ESLint, build, `npm audit`, `pip-audit`, secret scan, 2026-12-17 | 11 passed; 0 problems; OK; 0 vulnerabilities; none; no new findings |
+| Rehearsal tool self-test, 2026-12-17 (real PostgreSQL 17 + PostgREST, synthetic legacy vaults) | restore fingerprints match; 1 vault repaired, an owner-rotated vault left alone, 003 applied, kept data unchanged, repaired vaults still open. **Not yet run on the production backup** (needs the owner's passphrase) |
 | Backend `pytest` (release candidate `15aa4da`, 2026-12-16, user-level Render-era variables removed from the environment) | **172 passed**, 0 failed, 0 skipped |
 | — `test_security_regressions` (S1–S17 incl. TOTP replay/oracle (S10) and Google-account binding (S8), every route's authorization, IDOR, share2 never deletable) | 57 |
 | — `test_flows` (registration incl. concurrent same name, unlock with TOTP enrolment, legacy unlock, wrong key, token binding/expiry) | 17 |
@@ -28,7 +30,7 @@ and test-file comments). CI runs the same backend and frontend suites on every p
 | — `test_migrations_pg` (**real Postgres**: 000/001/002/002b/003, rollbacks, idempotency, atomic rotation refusing concurrent edits) | 13 |
 | — `test_crypto` (Shamir, v1/v2 share files, `::` salt parser) | 13 |
 | — `test_vault_entries` (add, view, update, delete, compare-and-swap) | 8 |
-| — `test_config` (incl. functions pinned to `bom1`), `test_google_offline`, `test_audit_script` | 8, 6, 4 |
+| — `test_config` (incl. functions pinned to `bom1`), `test_google_offline`, `test_audit_script` (now 8, incl. never repairing a vault whose owner rotated the key) | 8, 6, 4 |
 | Frontend Vitest (tutorial behaviour, accessibility, privacy of field values, target coverage) | **11 passed** |
 | ESLint | 0 problems |
 | `npm run build` | OK |

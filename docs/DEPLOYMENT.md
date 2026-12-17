@@ -7,9 +7,9 @@ existing Google OAuth client. Render gets retired after a verified cutover.
 Everything below that changes a live system is an **approval gate**.
 
 **Status (2026-12-15):** staging isolation (§4a) and the protected preview (§4) are in place and
-working. In production, containment (`002`/`002b`) and `001` have been applied; Render is suspended.
-The production environment variables, OAuth changes and the production deployment are **not done
-yet**: the public domain still serves the previous application. The current, ordered checklist is
+working. In production, containment (`002`/`002b`) and `001` have been applied and the production
+environment variables are set. Render is only partly suspended (RELEASE.md §0). The production
+deployment is **not done yet**: the public domain still serves the previous application. The current, ordered checklist is
 [RELEASE.md](RELEASE.md); §5 below is the summary.
 
 ## 0. Free-tier fit
@@ -132,15 +132,16 @@ uses the **staging** project (§4a), never production.
 
 The ordered, step-by-step version for this release is [RELEASE.md](RELEASE.md).
 
-- [x] Containment done and verified (000 Query A clean). Render **suspended**, auto-deploy off.
+- [x] Containment done and verified (000 Query A clean).
+- [ ] All Render services **suspended**, auto-deploy off (2026-12-17: only `-098` is).
 - [x] `001` applied to production *(executed manually; verified PASS with an encrypted, restore-tested backup on 2026-12-15: RELEASE.md §A.1)*. Re-run Query A: `vault_accounts`, `sv_rate_limits`,
       new columns present; `anon_executable_functions` lists no `sv_` function. (Supabase's own
       `rls_auto_enable` may appear: it `RETURNS event_trigger`, so Postgres refuses to call it directly
       and it can't be invoked through the API. It's harmless.)
 - [ ] Preview tests §4.6 all pass on the exact commit being promoted.
 - [ ] `python -m pytest` green (including the Postgres migration tests) and `npm run build` green on that commit.
-- [ ] Production env vars set (§2, production values; never the staging ones).
-- [ ] Remove the legacy Production vars from the original project **before** promoting:
+- [x] Production env vars set (§2, production values; never the staging ones). Done 2026-12-16, RELEASE.md §A.4.
+- [x] Remove the legacy Production vars from the original project **before** promoting:
       `GOOGLE_REDIRECT_URI` (if set, the app uses it instead of `<FRONTEND_URL>/api/google/callback`,
       so a stale Render value would break sign-in), `GOOGLE_RECOVERY_REDIRECT_URI` (same, for recovery),
       `VITE_API_URL` (would point the browser at Render),

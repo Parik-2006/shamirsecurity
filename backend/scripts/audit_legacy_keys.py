@@ -11,17 +11,26 @@ Write modes exist for the APPROVED cleanup plan and refuse to run unless
 SV_AUDIT_APPROVED=<today's date YYYY-MM-DD> is set in the environment:
 
     --backfill-key-check   store vault_accounts.key_check for users whose stored
-                           golden key is confirmed (status OK / ROTATED_REPAIRABLE)
+                           golden key decrypts every entry of a non-empty vault
     --repair-rotated       for users broken by the old recovery (share2 rotated,
                            Drive share1 not), rewrite share2 back onto the ORIGINAL
                            polynomial so Drive share1 + share2 and the user's original
                            local_share.enc all reconstruct the original golden key again.
 
+A stored golden key is only acted on when it is PROVEN: it decrypts every entry and no
+verifier (vault_accounts.key_check) contradicts it. The legacy table was world-writable and
+keeps the OLD key after an owner rotates theirs, so an unproven key is reported, never used.
+
 Statuses
     OK                  pending row's share1 + current share2 == stored golden key
-    ROTATED_REPAIRABLE  mismatch, but stored golden key + original share1 allow repair
-    RE_REGISTERED       several pending rows; newest matches (older vault data may
+    ROTATED_REPAIRABLE  share2 mismatch, and the stored key is proven: repair is safe
+    RE_REGISTERED       several pending rows; one matches (older vault data may
                         have been deleted by the old destructive registration — S3)
+    KEY_ROTATED         the vault's verifier belongs to another key (the owner already
+                        rotated): nothing to repair
+    KEY_MISMATCH        the stored key does not decrypt every entry: review by hand
+    EMPTY_MISMATCH      share2 mismatch in a vault without entries: nothing proves the
+                        stored key, review by hand
     NO_PENDING          vault exists but no legacy registration row (cannot verify)
     UNRECOVERABLE       mismatch and no usable stored material
     NO_SHARE2           registration row without a current share2
@@ -59,9 +68,31 @@ def _parse(s, x=None):
         return None
 
 
+def _candidate(row, s2, tokens, verifier):
+    """What one legacy registration row can prove about the vault, or None if unusable."""
+    try:
+        k = int(row["golden_key"])
+        f = Fernet(svapp.golden_int_to_fernet(k))
+    except Exception:
+        return None
+    ok = 0
+    for token in tokens:
+        try:
+            f.decrypt(token.encode())
+            ok += 1
+        except Exception:
+            pass
+    s1 = _parse(row.get("share1", ""), 1)
+    return {"k": k, "s1": s1, "ok": ok,
+            "line": bool(s1) and svapp.recover_secret([s1, s2]) == k,
+            "verified": verifier is None or verifier == svapp.key_check_value(k)}
+
+
 def audit():
     shares = _all("shares", "username, share_data, encrypted_password")
     pending = _all("pending_registrations", "username, share1, golden_key, created_at")
+    verifier = {a["username"]: a["key_check"] for a in _all("vault_accounts", "username, key_check")
+                if a.get("key_check")}
 
     share2 = {}
     entries = defaultdict(list)
@@ -86,29 +117,25 @@ def audit():
         if not rows:
             report[user] = {"status": "NO_PENDING", "entries": len(entries[user])}
             continue
-        newest = rows[0]
-        s1 = _parse(newest.get("share1", ""), 1)
-        try:
-            k = int(newest["golden_key"])
-        except Exception:
-            report[user] = {"status": "UNRECOVERABLE"}
+        # Newest row first, but a row whose key opens the vault always wins.
+        found = [c for c in (_candidate(r, s2, entries[user], verifier.get(user)) for r in rows) if c]
+        if not found:
+            report[user] = {"status": "UNRECOVERABLE", "entries": len(entries[user])}
             continue
-        f = Fernet(svapp.golden_int_to_fernet(k))
-        ok = 0
-        for token in entries[user]:
-            try:
-                f.decrypt(token.encode())
-                ok += 1
-            except Exception:
-                pass
-        if s1 and svapp.recover_secret([s1, s2]) == k:
+        best = max(found, key=lambda c: (c["verified"], c["ok"], c["line"]))   # ties: newest
+        proven = bool(entries[user]) and best["ok"] == len(entries[user]) and best["verified"]
+        if not best["verified"]:
+            status = "KEY_ROTATED"
+        elif entries[user] and not proven:
+            status = "KEY_MISMATCH"
+        elif best["line"]:
             status = "RE_REGISTERED" if len(rows) > 1 else "OK"
-        elif s1:
-            status = "ROTATED_REPAIRABLE"
-        else:
+        elif not best["s1"]:
             status = "UNRECOVERABLE"
-        report[user] = {"status": status, "entries": len(entries[user]), "decrypt_ok": ok,
-                        "_k": k, "_s1": s1}
+        else:
+            status = "ROTATED_REPAIRABLE" if proven else "EMPTY_MISMATCH"
+        report[user] = {"status": status, "entries": len(entries[user]), "decrypt_ok": best["ok"],
+                        "_k": best["k"], "_s1": best["s1"], "_s2": share2[user], "_proven": proven}
     return report
 
 
@@ -119,7 +146,7 @@ def _approved():
 def backfill_key_check(report):
     n = 0
     for user, r in report.items():
-        if r["status"] in ("OK", "RE_REGISTERED", "ROTATED_REPAIRABLE") and r.get("decrypt_ok", 0) == r.get("entries", 0):
+        if r["status"] in ("OK", "RE_REGISTERED", "ROTATED_REPAIRABLE") and r["_proven"]:
             svapp.pin_key_check(user, r["_k"])
             n += 1
     return n
@@ -128,13 +155,14 @@ def backfill_key_check(report):
 def repair_rotated(report):
     n = 0
     for user, r in report.items():
-        if r["status"] != "ROTATED_REPAIRABLE":
+        if r["status"] != "ROTATED_REPAIRABLE" or not r["_proven"]:
             continue
         # Original polynomial: f(0) = golden key, f(1) = original share1.
         x2, y2 = svapp.share_at([(0, r["_k"]), r["_s1"]], 2)
-        (svapp.db().table("shares").update({"share_data": f"{x2}-{y2}"})
-         .eq("username", user).not_.is_("share_data", "null").execute())
-        n += 1
+        # Compare-and-swap: if share2 changed since the audit (a rotation), write nothing.
+        res = (svapp.db().table("shares").update({"share_data": f"{x2}-{y2}"})
+               .eq("username", user).eq("share_data", r["_s2"]).execute())
+        n += len(res.data or [])
     return n
 
 

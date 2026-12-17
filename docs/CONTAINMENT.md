@@ -2,7 +2,7 @@
 
 **Status (2026-12-10): exposure confirmed and CONTAINED.** RLS is on for every app
 table, anon/authenticated grants and all permissive policies are gone, the storage bucket
-is private, and Render is suspended (it only ever had the anon key). The detailed incident
+is private, and the Render backend `-098` is suspended (Render only ever had the anon key). The detailed incident
 record is kept privately by the owner, outside this public repository. Every vault that
 existed before containment must be treated as compromised (see Step 3).
 
@@ -13,6 +13,10 @@ is still offline for users. Containment does **not** make previously exposed sec
 Step 3 (per-user key rotation, TOTP re-enrolment, changing stored passwords at the services)
 still applies to every pre-containment vault, and `003` waits for it. Step 4 (legacy JWT key
 rotation) is still open.
+
+**Correction (2026-12-17):** the other Render services (`-709`, `-710`, `-1-aclh`) were found still running,
+and `-710` had redeployed after a push to `main`. The database refuses their anon key, so the containment holds, but they must be
+suspended too (RELEASE.md §0).
 
 **Ground rule:** the legacy Render code is **never** given the service-role / secret
 key. Its unauthenticated endpoints (`/api/login`, `/api/register/complete`,

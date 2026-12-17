@@ -33,11 +33,12 @@ def population(fake_db, legacy):
 
 def test_dry_run_is_read_only_and_prints_no_secrets(population, capsys):
     db, legacy = population
-    before = json.dumps(db.tables, sort_keys=True, default=str)
+    stored = lambda: json.dumps({t: r for t, r in db.tables.items() if r}, sort_keys=True, default=str)  # noqa: E731
+    before = stored()
     db.calls.clear()
     assert audit.main(["--json"]) == 0
     out = capsys.readouterr().out
-    assert json.dumps(db.tables, sort_keys=True, default=str) == before
+    assert stored() == before
     assert not any(op != "select" for _t, op in db.calls)
     report = json.loads(out)
     assert report["u_ok"]["status"] == "OK"
@@ -76,3 +77,65 @@ def test_backfill_updates_row_created_by_session_tracking(population, monkeypatc
     assert audit.main(["--backfill-key-check"]) == 0
     rows = db.rows("vault_accounts", username="u_ok")
     assert len(rows) == 1 and rows[0]["key_check"] == svapp.key_check_value(int(legacy["vaults"][2]["golden_key"]))
+
+
+def _approve(monkeypatch):
+    monkeypatch.setenv("SV_AUDIT_APPROVED", datetime.date.today().isoformat())
+
+
+def _share2(db, user):
+    return [r for r in db.rows("shares", username=user) if r.get("share_data")][0]["share_data"]
+
+
+def test_repair_never_touches_a_vault_whose_owner_rotated_the_key(fake_db, legacy, monkeypatch):
+    """After 'Rotate vault key' the legacy pending row holds the OLD key. Repairing share2 onto
+    it would lock the owner out, so such a vault must be reported and left alone."""
+    old, new = legacy["vaults"][1], legacy["vaults"][2]
+    seed_legacy_user(fake_db, new, "u_new")                       # entries + share2 of the NEW key
+    seed_pending(fake_db, old, "u_new")                           # legacy row of the OLD key
+    svapp.pin_key_check("u_new", int(new["golden_key"]))
+    before = json.dumps(fake_db.tables, sort_keys=True, default=str)
+    assert audit.audit()["u_new"]["status"] == "KEY_ROTATED"
+    _approve(monkeypatch)
+    assert audit.main(["--repair-rotated", "--backfill-key-check"]) == 0
+    assert json.dumps(fake_db.tables, sort_keys=True, default=str) == before
+
+
+def test_repair_needs_a_key_that_decrypts_every_entry(fake_db, legacy, monkeypatch):
+    """No verifier yet and a stored key that opens nothing (the table was once world-writable)."""
+    real, other = legacy["vaults"][2], legacy["vaults"][1]
+    seed_legacy_user(fake_db, real, "u_forged")
+    seed_pending(fake_db, other, "u_forged")
+    assert audit.audit()["u_forged"]["status"] == "KEY_MISMATCH"
+    _approve(monkeypatch)
+    assert audit.main(["--repair-rotated", "--backfill-key-check"]) == 0
+    assert _share2(fake_db, "u_forged") == real["share2"]
+    assert not fake_db.rows("vault_accounts", username="u_forged")
+
+
+def test_an_older_row_that_opens_the_vault_beats_a_newer_one_that_does_not(fake_db, legacy, monkeypatch):
+    real, other = legacy["vaults"][2], legacy["vaults"][1]
+    seed_legacy_user(fake_db, real, "u_two")
+    seed_pending(fake_db, real, "u_two", t=1.0)
+    seed_pending(fake_db, other, "u_two", t=2.0)
+    assert audit.audit()["u_two"]["status"] == "RE_REGISTERED"
+    _approve(monkeypatch)
+    assert audit.main(["--repair-rotated", "--backfill-key-check"]) == 0
+    assert _share2(fake_db, "u_two") == real["share2"]
+    assert fake_db.rows("vault_accounts", username="u_two")[0]["key_check"] == svapp.key_check_value(int(real["golden_key"]))
+
+
+def test_an_empty_vault_is_never_repaired_or_pinned(fake_db, legacy, monkeypatch):
+    """Nothing proves the stored key, and 003 does not need a verifier for a vault without entries."""
+    v, other = legacy["vaults"][2], legacy["vaults"][1]
+    seed_legacy_user(fake_db, v, "u_empty", with_entries=False)
+    seed_pending(fake_db, v, "u_empty")
+    seed_legacy_user(fake_db, v, "u_empty_rot", with_entries=False)
+    seed_pending(fake_db, other, "u_empty_rot")
+    report = audit.audit()
+    assert report["u_empty"]["status"] == "OK"
+    assert report["u_empty_rot"]["status"] == "EMPTY_MISMATCH"
+    _approve(monkeypatch)
+    assert audit.main(["--repair-rotated", "--backfill-key-check"]) == 0
+    assert _share2(fake_db, "u_empty_rot") == v["share2"]
+    assert not fake_db.tables.get("vault_accounts")

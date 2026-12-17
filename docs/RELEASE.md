@@ -4,22 +4,23 @@ The single ordered runbook for taking the patched application live on
 `https://shamirsecurity.vercel.app`. Background: [DEPLOYMENT.md](DEPLOYMENT.md),
 [SECURITY.md](SECURITY.md), [CONTAINMENT.md](CONTAINMENT.md), test evidence: [TESTING.md](TESTING.md).
 
-## 0. Current status (2026-12-16)
+## 0. Current status (2026-12-17)
 
-**The new application is NOT live in production.** Release candidate: `15aa4da`. Automated testing
-and the staging deployment are done; next: the owner's staging browser tests (§E), then the
+**The new application is NOT live in production.** Deployed code under test on staging: `15aa4da`
+(later commits change documentation, the offline audit script and its tests, not the app). Automated
+testing and the staging deployment are done; next: the owner's staging browser tests (§E), then the
 production deployment approval (§C).
 
 | Item | Status | Evidence |
 |---|---|---|
 | Containment: `002_rls_lockdown.sql`, `002b_storage_lockdown.sql` on production | Done (2026-12-10) | CONTAINMENT.md |
-| Render services | Suspended, auto-deploy off | CONTAINMENT.md |
+| Render services | **Not fully suspended** (checked 2026-12-17): `-098` is suspended; `-709` (old backend), `-710` and `-1-aclh` (frontends) still answer, and `-710` was rebuilt 14 s after a `main` push on 2026-12-16, so its auto-deploy appears to be on. `-709` has only the anon key: a read of `shares` is refused (`42501 permission denied`), so the lockdown holds. **Owner: suspend all three and turn auto-deploy off** before the next `main` push | HTTP checks |
 | `001_additive.sql` on production | Executed manually; **verified PASS** 2026-12-15 19:39 UTC | §A.1 result |
 | RLS / permission lockdown | **Verified PASS** (all 12 checks) | §A.1 result |
 | Production backup + isolated restore test | **PASS** (backup `20261215-193909Z`, POST-MIGRATION-001). The earlier attempt `20261215-183758Z` failed only because of a tool defect, now fixed; both are kept | §A.1 result |
 | Data encrypted with a `DATA_ENCRYPTION_KEY` | **0 rows**: fresh `JWT_SECRET` / `DATA_ENCRYPTION_KEY` may be generated | §A.1 result |
 | `003_legacy_secret_cleanup.sql` | **Not run.** Needs affected-user remediation, a verified backup and separate approval | §F |
-| `main` / `security/vercel-migration` | Synchronized at `15aa4da` (fast-forward only). Since `928464c`: documentation, the Search Console file, `semver` 6.3.2 (build-time), and `regions: ["bom1"]` | `git log` |
+| `main` / `security/vercel-migration` | Both at `e16db3b` on 2026-12-17; later commits go to `security/vercel-migration` only until the gate (§B). Since `928464c`: documentation, the Search Console file, `semver` 6.3.2 (build-time), and `regions: ["bom1"]` | `git log` |
 | Function region | **`bom1`** (Mumbai), next to both Supabase projects (staging ap-south-1; production inferred from its address, to be confirmed). From the default `iad1` every Supabase call got Cloudflare 526 and the backend failed closed | TESTING.md |
 | Staging deployment | `dpl_BoBiBDCU…` (`15aa4da`, `bom1`) on the branch URL `shamirsecurity-git-secur-27df4b-…`; staging client, callback and database confirmed. Previous target `dpl_GaBEAi6…` (`d925227`) kept | TESTING.md |
 | GitHub CI | Green on every release-branch commit | GitHub Actions |
@@ -30,7 +31,7 @@ production deployment approval (§C).
 | Production env vars (§A.4) | **Done and verified 2026-12-16** (see §A.4 result): exactly the six required, all Production-only; nine obsolete ones removed | `vercel env list` |
 | Preview env vars | Six, all scoped to `security/vercel-migration`, staging values; not changed by this step. Note: Preview `JWT_SECRET`/`DATA_ENCRYPTION_KEY` were replaced on 2026-12-15 19:54–19:55 UTC (see §A.4 result) | `vercel env list` |
 | Google OAuth (§A.5) | Done by the owner; the client ID and callback are confirmed only by the first production sign-in (§D) | owner |
-| Supabase legacy API keys | **Deadline:** Supabase ends the legacy `anon`/`service_role` keys at the end of 2026. Create the new keys, set Production (and Preview) `SUPABASE_SERVICE_ROLE_KEY` to the new `sb_secret_…` key (the app accepts it), then *disable the legacy keys*. That also invalidates the anon key in Git history and the possibly exposed server key (CONTAINMENT Step 4). Owner decision; not done | Supabase docs: *Migrating to publishable and secret API keys* |
+| Supabase legacy API keys | **Deadline:** Supabase ends the legacy `anon`/`service_role` keys at the end of 2026. If Production still holds a legacy `service_role` key (starts with `eyJ`), **the released app stops working when Supabase ends them**, so this is a release-gate item (§B). Create the new keys, set Production (and Preview) `SUPABASE_SERVICE_ROLE_KEY` to the new `sb_secret_…` key (the app accepts it), then *disable the legacy keys*. That also invalidates the anon key in Git history and the possibly exposed server key (CONTAINMENT Step 4). Owner decision; not done | Supabase docs: *Migrating to publishable and secret API keys* |
 | Search Console verification file | Integrated (`frontend/public/google05f0b85c667049b9.html`); *Verify* after the production deployment | §A.5, §D |
 | Browser acceptance tests on staging | Automated UI audit 72/72 (TESTING.md). Steps needing Google sign-in, an authenticator or Drive: **owner, §E** | TESTING.md |
 
@@ -61,13 +62,13 @@ Local tool (Git-ignored, never committed): `backups\tools\backup-post-001.ps1`. 
 Desktop. Run in your own PowerShell window:
 
 ```
-powershell -ExecutionPolicy Bypass -File "P:\New folder\shamirsecurity\backups\tools\backup-post-001.ps1"
+powershell -ExecutionPolicy Bypass -File "P:\SHAMIRSECURITY\shamirsecurity\backups\tools\backup-post-001.ps1"
 ```
 
 It prompts (hidden) for the production Session-pooler connection string, the production
 service-role / `sb_secret_` key and a new backup passphrase (16+ characters, saved in your password
 manager first). It refuses the staging project, works read-only against production, and writes to
-`P:\New folder\shamirsecurity-backups\post-migration-001\<UTC>\` (outside the repository):
+`P:\SHAMIRSECURITY\shamirsecurity-backups\post-migration-001\<UTC>\` (outside the repository):
 
 - `shamirsecurity-PRODUCTION-post-migration-001-<UTC>.bundle.enc`: AES-256-GCM, scrypt passphrase
 - `manifest.json`: label, hashes, checks, counts, restore result; no secrets, no rows
@@ -92,7 +93,7 @@ Query A (catalog only) and Query B (counts only).
 
 #### A.1 result (2026-12-15, verified from the manifest)
 
-Backup `P:\New folder\shamirsecurity-backups\post-migration-001\20261215-193909Z\`, label
+Backup `P:\SHAMIRSECURITY\shamirsecurity-backups\post-migration-001\20261215-193909Z\`, label
 *PRODUCTION backup created AFTER migration 001_additive.sql*, project `tacsrdvzgcsucparujcr`.
 Both backup folders are kept read-only; the encrypted files stay outside the repository.
 
@@ -180,7 +181,7 @@ Optional, normally unset: `BACKEND_URL` (defaults to `FRONTEND_URL`, same origin
   leading U+FEFF (Windows PowerShell wrote UTF-8 with BOM to the CLI's stdin); both secrets were
   re-written with `--force` from the recovery copy using UTF-8 without BOM, after a probe variable
   confirmed byte-exact storage. Probe variables were deleted.
-- Recovery copy (private, outside the repository): `P:\New folder\shamirsecurity-private\production-secrets.dpapi.json`
+- Recovery copy (private, outside the repository): `P:\SHAMIRSECURITY\shamirsecurity-private\production-secrets.dpapi.json`
   (Windows DPAPI, readable only by the owner's Windows account on this machine). Move both values
   into the password manager with `copy-production-secret.ps1` in the same folder; the DPAPI file alone
   is not a durable backup.
@@ -240,6 +241,8 @@ Every row must be PASS, with evidence, before the owner's explicit approval.
 | Migration 001 + RLS/permission checks PASS; counts match | same manifest |
 | A.0 answered; no production deployment built with old variables will be promoted | dashboard |
 | Production variables set exactly as A.4; legacy ones deleted; Preview untouched | **PASS** 2026-12-16, §A.4 result |
+| Production `SUPABASE_SERVICE_ROLE_KEY` is an `sb_secret_…` key, or the owner accepts in writing that a legacy key stops working at the end of 2026 | owner (key type only, never the value) |
+| Every Render service suspended, auto-deploy off | HTTP 503 `suspend-by-user` on all four |
 | OAuth A.5 done (redirect URIs, branding, published) | console |
 | Ignored Build Step: currently `exit 0` (all Git builds skipped); production is staged with the CLI (§C), so A.6 can stay as is | `vercel api` |
 | Staging browser tests §E done | owner confirmation |
@@ -274,8 +277,10 @@ only. At the gate, `main` is fast-forwarded to the approved commit (no merge com
    production (no account, no Drive file; scrubbed after an hour) and is part of the deployment approval.
    A database error here (e.g. `RATE_LIMITER_UNAVAILABLE`) stops the release.
 4. `npx vercel@latest promote <url>`; then set A.6 to the release command if it was held.
-5. Run §D. Turn on GitHub branch protection for `main` afterwards (requires a PR and the `backend`
-   and `frontend` checks; doing it earlier would block the fast-forward).
+5. Run §D, then protect `main` on GitHub (free for public repositories): require the status checks
+   `backend` and `frontend`, include administrators, block force pushes and deletion. Do **not** require
+   a pull request: `main` moves by fast-forward to a commit whose checks already passed on
+   `security/vercel-migration`, and GitHub accepts that push. Try one fast-forward to confirm.
 
 ## D. Production smoke test
 
@@ -328,6 +333,22 @@ pass (TESTING.md); these confirm the real Google/Drive/authenticator path.
 
 After a few stable days, delete production deployments older than the release (incl. `i5fe9jwf1`)
 so they can never be promoted. *(approval)*
+
+### F.1 Legacy audit, repair and the rehearsal of 003 (local tools, Git-ignored, in `backups\tools\`)
+
+1. `rehearse.py` restores a verified encrypted backup into an isolated local PostgreSQL (data in RAM, no
+   outside network), then runs the audit, the share2 repair, the `key_check` backfill and 003 there, and
+   checks that kept data is unchanged and every proven vault still opens. It needs only the backup
+   passphrase, never production access. `--self-test` uses synthetic data.
+2. `legacy-audit-production.ps1` runs the same audit against production: read-only, or with `-Apply`
+   (separate approval) the repair and backfill.
+3. `backup-post-001.ps1 -Stage pre-migration-003` takes the fresh backup once the release has changed the
+   counts; the full restore comparison stays mandatory.
+
+The audit acts on a stored legacy key only if it decrypts every entry and no verifier contradicts it.
+Before 2026-12-17 it did not check this: run after an owner had rotated their key, `--repair-rotated`
+would have put share2 back on the old key and locked them out. There is no record of a write-mode run;
+`vault_accounts` was still empty in the 2026-12-15 backup.
 
 `003_legacy_secret_cleanup.sql` runs only after: the release is live, the affected-user
 remediation (CONTAINMENT Step 3) is under way, a fresh verified backup exists, and a separate approval.

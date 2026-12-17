@@ -113,8 +113,8 @@ Developed as part of the **Main Experiential Learning (EL)** curriculum at **R V
 Vercel project) has passed CI and runs on a protected staging preview. `main` already contains
 it, but the public URL [`https://shamirsecurity.vercel.app`](https://shamirsecurity.vercel.app)
 still serves the previous application until the production configuration, backup verification
-and release approval in [`docs/RELEASE.md`](docs/RELEASE.md) are complete. The old Render backend
-is suspended and is never a rollback target.
+and release approval in [`docs/RELEASE.md`](docs/RELEASE.md) are complete. The old Render
+services are being retired and are never a rollback target.
 
 | Document | Contents |
 |---|---|
